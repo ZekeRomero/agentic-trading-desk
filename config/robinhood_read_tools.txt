@@ -1,0 +1,10 @@
+# Robinhood tools the agents may call. ONLY THE HUMAN EDITS THIS FILE.
+#
+# One exact tool name per line, as shown by /mcp after connecting, e.g.
+#   mcp__robinhood-trading__get_positions
+#
+# Everything not listed here is blocked by .claude/hooks/robinhood_guard.py.
+# List read-only tools only. Tools that place, change or cancel orders, or
+# that deposit, withdraw or transfer money, are blocked even if listed.
+#
+# Empty until Robinhood is connected: every Robinhood call is blocked.

@@ -1,0 +1,31 @@
+# Secrets and anything tied to a person or a brokerage account never go in git.
+.env
+.env.*
+!.env.example
+
+# Local state: market data, account data, trade history, logs
+data/
+logs/
+signals/
+debates/
+theses/
+journal/
+playbooks/
+scorecard.json
+
+# Personal settings (the committed versions are the *.example files)
+config/limits.yaml
+config/local.*
+.claude/settings.local.json
+.claude/agent-memory/
+.claude/agent-memory-local/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# macOS
+.DS_Store

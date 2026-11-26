@@ -1,0 +1,29 @@
+{
+  "enabledPlugins": {
+    "context7@claude-plugins-official": true,
+    "security-guidance@claude-plugins-official": true,
+    "hookify@claude-plugins-official": true,
+    "claude-md-management@claude-plugins-official": true,
+    "astral@astral-sh": true,
+    "duckdb-skills@duckdb-skills": true,
+    "small-business@synced": false,
+    "impeccable@impeccable": true,
+    "ponytail@ponytail": true,
+    "mattpocock-skills@mattpocock": true,
+    "andrej-karpathy-skills@karpathy-skills": true
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "mcp__.*[Rr]obinhood.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/robinhood_guard.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
