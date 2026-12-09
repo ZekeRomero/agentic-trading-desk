@@ -76,10 +76,35 @@ build ahead of the current phase.
 
 ## Status
 
-Nothing is built yet. The layout below is the target, not what exists. The
-design is in `Local Agentic Trading Research Team — Plan & Implementation.md`;
+The design is in `Local Agentic Trading Research Team — Plan & Implementation.md`;
 its "Decisions and revisions" section overrides the rest of that document.
-Update this section as pieces land.
+The layout below is the target; only what is listed here exists. Update this
+section as pieces land.
+
+Built (see `docs/research-pipeline-spec.md` for scope and limits):
+
+- `pipeline/ingest/` — `PriceSource` interface for daily bars; CSV adapter;
+  seeded SYNTHETIC generator; yfinance adapter (never run against the live
+  service, needs `uv sync --extra yfinance`).
+- `config/universe.yaml` and `pipeline/universe.py` — price and dollar-volume
+  floor, applied before factors.
+- `pipeline/factors/` — 12-1 momentum, low volatility, cross-sectional z-score
+  and composite; evaluation (rank IC, quantile returns, turnover).
+- `pipeline/backtest/` — long-only top-N backtest with lagged trades and
+  proportional costs, compared with a benchmark; performance metrics.
+- `uv run python -m pipeline run` — the whole loop on synthetic or CSV prices;
+  writes a text and JSON report to `data/reports/`.
+- `tests/` — includes look-ahead tests; keep them passing when touching factors,
+  the universe mask, or the backtest.
+
+Not built: DuckDB and SQLite stores, `python -m pipeline.ingest`, EDGAR and news
+ingest, fundamentals-based factors, the insider classifier, `pipeline/events/`,
+`pipeline/risk/`, `limits.example.yaml`, schemas, agents, commands, the MCP
+server, the dashboard, and the order gate. No result from real market data
+exists; synthetic results are not evidence.
+
+`.claude/` is excluded from ruff in `pyproject.toml` so lint and format never
+rewrite the guard.
 
 ## What (target layout)
 

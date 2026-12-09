@@ -1,0 +1,61 @@
+"""Command line entry: `uv run python -m pipeline run ...`."""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Sequence
+from pathlib import Path
+
+from pipeline.backtest.engine import BacktestConfig
+from pipeline.ingest import SYNTHETIC_BENCHMARK, CsvPriceSource, PriceSource, SyntheticPriceSource
+from pipeline.report import render_text, run_research, write_report
+from pipeline.universe import DEFAULT_UNIVERSE_PATH, load_universe_rules
+
+DEFAULT_OUT_DIR = Path("data/reports")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Define the arguments; defaults mirror `BacktestConfig` so there is one set of defaults."""
+    defaults = BacktestConfig()
+    parser = argparse.ArgumentParser(
+        prog="python -m pipeline",
+        description="Screen, score, evaluate, and backtest on synthetic or local-file prices.",
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run", help="run the whole research loop and write a report")
+    run.add_argument("--source", choices=["synthetic", "csv"], default="synthetic")
+    run.add_argument("--csv", type=Path, help="bars file (date,ticker,close,volume) for csv")
+    run.add_argument("--seed", type=int, default=7, help="seed for the synthetic generator")
+    run.add_argument("--benchmark", help="benchmark ticker; default SPY for csv")
+    run.add_argument("--universe-config", type=Path, default=DEFAULT_UNIVERSE_PATH)
+    run.add_argument("--top-n", type=int, default=defaults.top_n)
+    run.add_argument("--rebalance-days", type=int, default=defaults.rebalance_every)
+    run.add_argument("--cost-bps", type=float, default=defaults.cost_bps)
+    run.add_argument("--horizon", type=int, default=21, help="forward-return days for evaluation")
+    run.add_argument("--quantiles", type=int, default=5)
+    run.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
+    return parser
+
+
+def select_source(args: argparse.Namespace) -> tuple[PriceSource, str]:
+    """Pick the adapter and the benchmark ticker that goes with it."""
+    if args.source == "csv":
+        if args.csv is None:
+            raise SystemExit("--csv PATH is required with --source csv")
+        return CsvPriceSource(args.csv), args.benchmark or "SPY"
+    return SyntheticPriceSource(seed=args.seed), args.benchmark or SYNTHETIC_BENCHMARK
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the loop, print the text report, and save both report files."""
+    args = build_parser().parse_args(argv)
+    source, benchmark = select_source(args)
+    config = BacktestConfig(
+        top_n=args.top_n, rebalance_every=args.rebalance_days, cost_bps=args.cost_bps
+    )
+    rules = load_universe_rules(args.universe_config)
+    report = run_research(source, benchmark, rules, config, args.horizon, args.quantiles)
+    print(render_text(report), end="")
+    json_path, text_path = write_report(report, args.out_dir)
+    print(f"\nWrote {json_path} and {text_path}")
+    return 0

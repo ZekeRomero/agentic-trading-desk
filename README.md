@@ -6,9 +6,12 @@ reads the news and filings behind the shortlist, argues each idea, sizes it
 against hard risk limits, and places the trade. Every trade has a written
 analysis you can open from the dashboard.
 
-> **Status: design stage.** The safety guard and the design are in place; the
-> pipeline, agents, and dashboard are not built yet. This README is updated as
-> each piece lands, and the setup steps below are the target, not yet runnable.
+> **Status: early build.** The safety guard, the design, and the first slice of
+> the deterministic research pipeline exist: price adapters, the universe floor,
+> two price factors, factor evaluation, and a long-only backtest, run from one
+> command on synthetic or local-file prices. There is no database, no live data
+> feed, no agent, no dashboard, and no order gate yet. Nothing here has been run
+> on real market data.
 
 > **Not investment advice.** This is a personal engineering project. Published
 > research finds most LLM trading agents do not beat holding an index fund.
@@ -52,14 +55,31 @@ Design detail: `Local Agentic Trading Research Team — Plan & Implementation.md
 - Optional: a Robinhood account with its agent connection, Tailscale for
   viewing the dashboard from another machine
 
-## Setup (target)
+## Setup
+
+What runs today:
 
 ```bash
 git clone <this repo> && cd <repo>
-cp .env.example .env                 # add your own keys
-cp config/limits.example.yaml config/limits.yaml   # set your own risk limits
 uv sync
 uv run pytest
+uv run python -m pipeline run        # whole research loop on SYNTHETIC prices
+uv run python -m pipeline run --source csv --csv bars.csv --benchmark SPY
+```
+
+The run prints a report and writes `report.txt` and `report.json` to
+`data/reports/` (gitignored). A CSV needs the columns `date,ticker,close,volume`
+with split- and dividend-adjusted closes, and must include the benchmark ticker.
+
+Results on synthetic prices show that the code runs. They are not evidence that
+any strategy works. What the pipeline covers and leaves out is in
+`docs/research-pipeline-spec.md`.
+
+Target, not yet runnable:
+
+```bash
+cp .env.example .env                 # add your own keys
+cp config/limits.example.yaml config/limits.yaml   # set your own risk limits
 uv run python -m pipeline.ingest     # fill the local database
 uv run streamlit run dashboard/app.py
 ```

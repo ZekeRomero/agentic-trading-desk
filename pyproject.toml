@@ -1,0 +1,38 @@
+[project]
+name = "trading-desk"
+version = "0.1.0"
+description = "Deterministic research pipeline for a local stock research desk."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.0",
+    "pandas>=3.0",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+# Only needed for the yfinance price adapter, which is not exercised by the tests.
+yfinance = ["yfinance>=0.2.50"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.8",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+# The brokerage guard is owner-maintained; lint and format must never rewrite it.
+extend-exclude = [".claude"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RET", "PD", "NPY"]
+# PD010: `pivot` is wanted because it raises on duplicate rows; `pivot_table` would average them.
+# PD011: flags `.values()` on plain dicts as if they were DataFrames.
+ignore = ["PD010", "PD011"]

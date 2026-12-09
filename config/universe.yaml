@@ -1,0 +1,16 @@
+# Screening rules applied before any factor, backtest, or agent sees a ticker.
+# Thinly traded and very low-priced names are easy to manipulate and expensive
+# to trade, so they are removed first. A stock is eligible on a date only if it
+# passes every rule using data up to and including that date.
+#
+# These numbers are starting values; the desk owner sets them.
+
+# Lowest closing price, in dollars.
+min_price: 5.0
+
+# Lowest median daily dollar volume (close x shares traded) over the window.
+min_median_dollar_volume: 5000000
+
+# Trading days in the liquidity window. A ticker with a shorter history than
+# this is not eligible yet.
+liquidity_window_days: 20
