@@ -90,8 +90,10 @@ Built (see `docs/research-pipeline-spec.md` for scope and limits):
   floor, applied before factors.
 - `pipeline/factors/` — 12-1 momentum, low volatility, cross-sectional z-score
   and composite; evaluation (rank IC, quantile returns, turnover).
-- `pipeline/backtest/` — long-only top-N backtest with lagged trades and
-  proportional costs, compared with a benchmark; performance metrics.
+- `pipeline/backtest/` — daily close-to-close, long-only top-N backtest with
+  lagged trades and proportional costs, compared with a benchmark; performance
+  metrics annualised from dates, plus beta, alpha, tracking error, and
+  information ratio.
 - `uv run python -m pipeline run` — the whole loop on synthetic or CSV prices;
   writes a text and JSON report to `data/reports/`.
 - `tests/` — includes look-ahead tests; keep them passing when touching factors,

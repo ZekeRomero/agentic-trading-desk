@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Protocol
 
+import numpy as np
 import pandas as pd
 
 BAR_COLUMNS: tuple[str, ...] = ("date", "ticker", "close", "volume")
@@ -45,7 +46,12 @@ class PricePanel:
 
 
 def validate_bars(bars: pd.DataFrame) -> pd.DataFrame:
-    """Check and normalise vendor output so bad data fails at the boundary, not mid-backtest."""
+    """Check and normalise vendor output so bad data fails at the boundary, not mid-backtest.
+
+    Every close and volume must be a finite number (no NaN, no infinity), closes
+    must be positive and volumes non-negative. A day a stock did not trade is
+    expressed by leaving its row out, not by a blank value.
+    """
     missing = [column for column in BAR_COLUMNS if column not in bars.columns]
     if missing:
         raise ValueError(f"bars are missing columns: {missing}")
@@ -56,6 +62,10 @@ def validate_bars(bars: pd.DataFrame) -> pd.DataFrame:
     clean["volume"] = pd.to_numeric(clean["volume"]).astype(float)
     if clean.duplicated(subset=["date", "ticker"]).any():
         raise ValueError("bars contain more than one row for the same date and ticker")
+    if not np.isfinite(clean["close"]).all():
+        raise ValueError("bars contain a close that is not a finite number")
+    if not np.isfinite(clean["volume"]).all():
+        raise ValueError("bars contain a volume that is not a finite number")
     if (clean["close"] <= 0).any():
         raise ValueError("bars contain a close that is zero or negative")
     if (clean["volume"] < 0).any():

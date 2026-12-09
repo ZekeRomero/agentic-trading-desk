@@ -1,56 +1,92 @@
 # Trading Desk
 
-A local, multi-agent research and trading desk for US stocks, built on Claude
-Code. Scripts scan the whole market and do all the math; a small team of agents
-reads the news and filings behind the shortlist, argues each idea, sizes it
-against hard risk limits, and places the trade. Every trade has a written
-analysis you can open from the dashboard.
+**What exists today:** a deterministic research pipeline for US stocks, in
+plain Python with no model calls. One command loads daily prices, applies a
+price and liquidity floor, scores stocks on two price factors, evaluates the
+factors, and runs a long-only backtest against a benchmark. It runs on
+synthetic or local-file prices and has never been run on real market data.
 
-> **Status: early build.** The safety guard, the design, and the first slice of
-> the deterministic research pipeline exist: price adapters, the universe floor,
-> two price factors, factor evaluation, and a long-only backtest, run from one
-> command on synthetic or local-file prices. There is no database, no live data
-> feed, no agent, no dashboard, and no order gate yet. Nothing here has been run
-> on real market data.
+**What it is being built towards:** a local, multi-agent research and trading
+desk on Claude Code. That desk is the design target, not a working system. No
+agent, no trading, no live data feed, no database, and no dashboard exist yet.
+
+> **Status: early build.** Built: the brokerage safety guard, the design
+> document, and the first slice of the research pipeline (price adapters, the
+> universe floor, two price factors, factor evaluation, and a long-only
+> backtest with benchmark statistics). Not built: everything under "Design
+> target" below, including the order gate, so no order can be placed.
 
 > **Not investment advice.** This is a personal engineering project. Published
 > research finds most LLM trading agents do not beat holding an index fund.
 > Run it only with money you can afford to lose entirely.
 
-## How it works
+## What runs today: the research pipeline
 
-1. **Scan (scripts).** Nightly jobs pull prices, SEC filings, and news for the
-   whole US market and score every liquid stock with documented factors.
-2. **Shortlist (scripts).** Screens cut thousands of tickers to a few dozen
-   worth an agent's attention, plus anything already held.
+`ingest → universe floor → factors → cross-sectional scores → factor evaluation → backtest → report`
+
+- **Ingest.** Daily bars (`date, ticker, close, volume`) from a CSV file or a
+  seeded synthetic generator, validated at the boundary.
+- **Universe floor.** Minimum price and minimum median dollar volume.
+- **Factors.** 12-1 momentum and low volatility, z-scored across the eligible
+  stocks on each date and averaged into a composite.
+- **Evaluation.** Rank information coefficient, mean forward return by
+  quantile, and turnover, on non-overlapping periods.
+- **Backtest.** A daily close-to-close simulation of an equal-weight, long-only
+  top-N portfolio with lagged trades and proportional costs, reported against a
+  benchmark: return, volatility, drawdown, turnover, beta, alpha, tracking
+  error, and information ratio.
+
+The tests include look-ahead checks. Scope, choices, and known limits are in
+`docs/research-pipeline-spec.md`; read the limits before trusting any number.
+
+## Design target: the agent desk (not built)
+
+None of the steps below runs today. They describe the intended design.
+
+1. **Scan (scripts).** Nightly jobs would pull prices, SEC filings, and news
+   for the whole US market and score every liquid stock with documented
+   factors.
+2. **Shortlist (scripts).** Screens would cut thousands of tickers to a few
+   dozen worth an agent's attention, plus anything already held.
 3. **Evidence (agents, in parallel).** A news researcher and a fundamental
-   analyst each score the shortlist separately, with sourced facts.
-4. **Thesis and challenge.** The portfolio manager drafts a proposal; a skeptic
-   tries to break it.
-5. **Risk.** The risk manager sizes the position from the account's bankroll
-   and the distance to the invalidation level, and can resize or veto.
-6. **Execute.** One execution agent places approved orders through a code gate.
-7. **Grade.** Scripts mark every past call to market and feed the results back
-   into each agent's lesson file.
+   analyst would each score the shortlist separately, with sourced facts.
+4. **Thesis and challenge.** The portfolio manager would draft a proposal; a
+   skeptic would try to break it.
+5. **Risk.** The risk manager would size the position from the account's
+   bankroll and the distance to the invalidation level, and could resize or
+   veto.
+6. **Execute.** One execution agent would place approved orders through a code
+   gate.
+7. **Grade.** Scripts would mark every past call to market and feed the results
+   back into each agent's lesson file.
 
-Design detail: `Local Agentic Trading Research Team — Plan & Implementation.md`.
+Every trade is meant to have a written analysis that can be opened from the
+dashboard. Design detail:
+`Local Agentic Trading Research Team — Plan & Implementation.md`.
 
 ## Safety model
 
-- Agents can read brokerage data and place stock orders that pass the order
-  gate. They can never deposit, withdraw, or transfer money.
+The first two points are in force today; the rest are design rules for the desk.
+
 - Brokerage tools are default-deny: `.claude/hooks/robinhood_guard.py` blocks
-  every tool not on a read allowlist, and logs every call.
-- Only money placed in the broker's dedicated agent account can be traded.
-- A pause switch stops all new orders; a drawdown limit trips it automatically.
+  every tool not on a read allowlist, and logs every call. This exists now.
 - No account numbers, balances, keys, or trade history are stored in this
   repository. They live in gitignored local files.
+- By design, agents will be able to read brokerage data and place stock orders
+  that pass the order gate. The gate is not built, so every order tool is
+  blocked. Agents can never deposit, withdraw, or transfer money.
+- Only money placed in the broker's dedicated agent account can be traded.
+- A pause switch stops all new orders; a drawdown limit trips it automatically.
+  Neither is built yet.
 
 ## Requirements
 
+For the research pipeline: Python 3.12 and [uv](https://docs.astral.sh/uv/).
+
+For the agent desk, once built:
+
 - macOS (a machine that stays on, e.g. a Mac mini, as the host)
 - [Claude Code](https://code.claude.com) with a paid plan
-- Python 3.12 and [uv](https://docs.astral.sh/uv/)
 - Free API keys: FRED, Alpaca, Finnhub
 - Optional: a Robinhood account with its agent connection, Tailscale for
   viewing the dashboard from another machine
@@ -85,4 +121,5 @@ uv run streamlit run dashboard/app.py
 ```
 
 Connecting a brokerage account, scheduling the daily cycle with launchd, and
-serving the dashboard over Tailscale are covered in `docs/` as they are built.
+serving the dashboard over Tailscale will be covered in `docs/` as they are
+built.

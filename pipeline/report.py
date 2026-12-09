@@ -10,7 +10,7 @@ from typing import Any
 import pandas as pd
 
 from pipeline.backtest.engine import BacktestConfig, benchmark_values, run_backtest
-from pipeline.backtest.metrics import excess_summary, performance_summary
+from pipeline.backtest.metrics import excess_summary, performance_summary, relative_summary
 from pipeline.factors.cross_section import COMPOSITE, build_scores
 from pipeline.factors.evaluate import evaluate_factor
 from pipeline.ingest.base import PriceSource, to_panel
@@ -26,6 +26,10 @@ BACKTEST_CAVEATS = (
     "If the price file holds only stocks that still trade today, results are biased upwards "
     "(survivorship bias).",
     "Costs are a flat proportional charge; real fills, spreads, and market impact differ.",
+    "A held stock that stops trading is carried at its last price; no delisting loss is booked, "
+    "which also biases results upwards.",
+    "IC t-statistics treat periods as independent and carry no multiple-testing adjustment; "
+    "alpha and beta are reported without standard errors.",
     "Published factor returns have shrunk after publication; discount any result heavily.",
 )
 
@@ -78,14 +82,19 @@ def run_research(
         },
         "backtest": {
             "config": vars(config),
-            "first_trade_date": _iso(result.values.index[0]),
+            "start_date": _iso(result.values.index[0]),
+            "first_trade_date": _iso(result.first_trade_date),
             "last_date": _iso(result.values.index[-1]),
             "rebalances": int(len(result.turnover)),
-            "annual_turnover": result.annual_turnover(),
+            "turnover": {
+                "annual_one_way_ex_initial_build": result.annual_turnover_one_way(),
+                "annual_two_sided_incl_initial": result.annual_turnover_two_sided(),
+            },
             "total_costs": float(result.costs.sum()),
             "portfolio": performance_summary(result.values),
             "benchmark": performance_summary(benchmark_series),
             "excess": excess_summary(result.values, benchmark_series),
+            "relative": relative_summary(result.values, benchmark_series),
         },
     }
     return _json_safe(report)
@@ -151,15 +160,20 @@ def render_text(report: dict[str, Any]) -> str:
         for place, row in enumerate(ranking["top"], start=1)
     ]
     config = backtest["config"]
+    turnover, relative = backtest["turnover"], backtest["relative"]
     lines += [
         "",
         f"BACKTEST (long-only top {config['top_n']}, rebalance every "
         f"{config['rebalance_every']} days, trade {config['trade_lag']} day(s) after the signal, "
         f"{config['cost_bps']} bps per dollar traded)",
-        f"  {backtest['first_trade_date']} to {backtest['last_date']}, "
-        f"{backtest['rebalances']} rebalances, annual turnover "
-        f"{_num(backtest['annual_turnover'])}x, total costs {_pct(backtest['total_costs'])} "
-        "of the starting stake",
+        f"  {backtest['start_date']} to {backtest['last_date']} (both series start at 1.0 before "
+        f"any cost; first trade {backtest['first_trade_date']}), "
+        f"{backtest['rebalances']} rebalances",
+        f"  Turnover: {_num(turnover['annual_one_way_ex_initial_build'])}x one-way annual "
+        "turnover, excluding the initial build",
+        f"            {_num(turnover['annual_two_sided_incl_initial'])}x two-sided annual "
+        "turnover, including the initial build (buys plus sells; what costs are charged on)",
+        f"  Total costs: {_pct(backtest['total_costs'])} of the starting stake",
         f"  {'':<24}{'portfolio':>12}{'benchmark':>12}",
     ]
     labels = {
@@ -177,6 +191,12 @@ def render_text(report: dict[str, Any]) -> str:
         f"{_num(backtest['benchmark']['sharpe']):>12}",
         f"  Excess CAGR vs benchmark: {_pct(backtest['excess']['excess_cagr'])}; "
         f"excess total return: {_pct(backtest['excess']['excess_total_return'])}",
+        "  Against the benchmark (regression of daily portfolio returns on benchmark returns, "
+        "rf = 0):",
+        f"    Beta {_num(relative['beta'])}   Alpha (annualised) "
+        f"{_pct(relative['alpha_annualised'])}   Tracking error "
+        f"{_pct(relative['tracking_error'])}   Information ratio "
+        f"{_num(relative['information_ratio'])}",
     ]
     if data["synthetic"]:
         lines += ["", f"!! {SYNTHETIC_WARNING}"]

@@ -8,6 +8,7 @@ tracking signs.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 
 import numpy as np
@@ -34,12 +35,29 @@ def momentum_12_1(close: pd.DataFrame, lookback: int = 252, skip: int = 21) -> p
     return close.shift(skip) / close.shift(lookback) - 1.0
 
 
-def low_volatility(close: pd.DataFrame, window: int = 126) -> pd.DataFrame:
-    """Negative annualised volatility of daily returns, so calmer stocks score higher."""
+def low_volatility(
+    close: pd.DataFrame, window: int = 126, min_coverage: float = 0.9
+) -> pd.DataFrame:
+    """Negative annualised volatility of daily returns, so calmer stocks score higher.
+
+    The value on date t uses the `window` daily returns ending on t and needs
+    two things, both judged from data up to t only:
+      * history: the stock already had a price `window` rows before t, so a
+        newly listed name gets no value until a full window has passed;
+      * coverage: at least `min_coverage` of those returns exist. One missing
+        bar removes two returns, so with the defaults up to six scattered
+        missing bars are tolerated instead of blanking the stock for six months.
+    The move across a missing bar is not in any daily return, so a jump hidden
+    inside a gap is left out of the volatility.
+    """
     if window < 2:
         raise ValueError("window must be at least 2")
-    volatility = daily_returns(close).rolling(window, min_periods=window).std()
-    return -volatility * np.sqrt(TRADING_DAYS_PER_YEAR)
+    if not 0 < min_coverage <= 1:
+        raise ValueError("min_coverage must be above 0 and at most 1")
+    min_periods = max(2, math.ceil(window * min_coverage))
+    volatility = daily_returns(close).rolling(window, min_periods=min_periods).std()
+    listed_for_a_window = close.notna().cummax().shift(window, fill_value=False)
+    return -volatility.where(listed_for_a_window) * np.sqrt(TRADING_DAYS_PER_YEAR)
 
 
 FACTORS: dict[str, Factor] = {

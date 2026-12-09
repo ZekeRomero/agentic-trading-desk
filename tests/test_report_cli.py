@@ -50,10 +50,40 @@ def test_report_has_every_required_metric(report) -> None:
             "max_drawdown",
         }
     assert set(backtest["excess"]) == {"excess_total_return", "excess_cagr"}
-    assert backtest["annual_turnover"] > 0
+    assert set(backtest["relative"]) == {
+        "beta",
+        "alpha_annualised",
+        "tracking_error",
+        "information_ratio",
+    }
+    assert all(value is not None for value in backtest["relative"].values())
+    turnover = backtest["turnover"]
+    assert set(turnover) == {"annual_one_way_ex_initial_build", "annual_two_sided_incl_initial"}
+    assert turnover["annual_one_way_ex_initial_build"] > 0
+    assert turnover["annual_one_way_ex_initial_build"] < turnover["annual_two_sided_incl_initial"]
     for evaluation in report["factor_evaluation"].values():
         assert {"mean", "t_stat", "hit_rate", "periods"} <= set(evaluation["ic"])
         assert len(evaluation["mean_return_by_quantile"]) == 3
+
+
+def test_report_text_labels_both_turnover_figures_and_the_benchmark_statistics(report) -> None:
+    text = render_text(report)
+    assert "one-way annual turnover, excluding the initial build" in text
+    assert "two-sided annual turnover, including the initial build" in text
+    for label in ("Beta", "Alpha (annualised)", "Tracking error", "Information ratio"):
+        assert label in text
+
+
+def test_report_dates_the_start_one_row_before_the_first_trade(report) -> None:
+    backtest = report["backtest"]
+    assert backtest["start_date"] < backtest["first_trade_date"] <= backtest["last_date"]
+    assert f"{backtest['start_date']} to {backtest['last_date']}" in render_text(report)
+
+
+def test_report_states_the_limits_of_its_statistics(report) -> None:
+    text = render_text(report)
+    assert "no multiple-testing adjustment" in text
+    assert "carried at its last price" in text
 
 
 def test_benchmark_is_never_ranked_or_held(report) -> None:

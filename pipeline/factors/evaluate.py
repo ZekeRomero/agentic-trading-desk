@@ -51,6 +51,12 @@ def forward_returns(close: pd.DataFrame, horizon: int, lag: int = 1) -> pd.DataF
     The lag matters: a score computed from the close on t cannot be traded at
     that same close, so measuring from t itself would credit the factor with a
     day nobody could have captured.
+
+    A name with no price at either end of the period has no forward return and
+    drops out of that period's statistics. The backtest does not drop it: it
+    keeps holding the name at its last valid price. So a stock that stops
+    trading mid-period is missing here and still held there, and the two can
+    disagree about what was tradable.
     """
     if horizon < 1 or lag < 0:
         raise ValueError("horizon must be at least 1 and lag at least 0")
@@ -83,7 +89,13 @@ def information_coefficient(
 
 
 def summarise_ic(ic: pd.Series) -> ICSummary:
-    """Mean, dispersion, t-statistic of the mean, and share of periods with a positive IC."""
+    """Mean, dispersion, t-statistic of the mean, and share of periods with a positive IC.
+
+    The t-statistic is the plain one-sample statistic: it assumes the periods
+    are independent and is not adjusted for the number of factors or settings
+    tried. Serial correlation between periods, or picking the best of several
+    factors, makes it overstate the evidence.
+    """
     valid = ic.dropna()
     count = len(valid)
     if count == 0:

@@ -42,6 +42,13 @@ def eligible_mask(close: pd.DataFrame, volume: pd.DataFrame, rules: UniverseRule
 
     A missing price or an incomplete liquidity window counts as not eligible:
     the screen has to prove a name is tradable, not assume it.
+
+    "Only data up to that date" holds for the rows used, not for what the
+    numbers mean. The floors are applied to whatever closes are supplied. With
+    split- and dividend-adjusted closes, a past price has been rescaled by
+    corporate actions that happened later, so the price floor and the dollar
+    volume on a past date are not what a trader saw that day: the screen
+    carries look-ahead. Removing it needs unadjusted closes for the screen.
     """
     window = rules.liquidity_window_days
     dollar_volume = close * volume

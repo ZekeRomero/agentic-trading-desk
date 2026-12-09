@@ -169,3 +169,22 @@ def test_yfinance_adapter_explains_missing_package(monkeypatch) -> None:
     monkeypatch.setitem(sys.modules, "yfinance", None)
     with pytest.raises(RuntimeError, match="not installed"):
         YFinancePriceSource(["AAA"]).daily_bars()
+
+
+@pytest.mark.parametrize("close", [np.inf, -np.inf, np.nan])
+def test_validate_rejects_non_finite_close(close: float) -> None:
+    with pytest.raises(ValueError, match="close that is not a finite number"):
+        validate_bars(bars([("2020-01-01", "A", close, 10)]))
+
+
+@pytest.mark.parametrize("volume", [np.inf, np.nan])
+def test_validate_rejects_non_finite_volume(volume: float) -> None:
+    with pytest.raises(ValueError, match="volume that is not a finite number"):
+        validate_bars(bars([("2020-01-01", "A", 1.0, volume)]))
+
+
+def test_csv_with_infinite_close_fails_at_load(tmp_path) -> None:
+    path = tmp_path / "bars.csv"
+    path.write_text("date,ticker,close,volume\n2020-01-01,A,inf,10\n")
+    with pytest.raises(ValueError, match="not a finite number"):
+        CsvPriceSource(path).daily_bars()

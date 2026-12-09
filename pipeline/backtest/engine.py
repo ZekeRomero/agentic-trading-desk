@@ -1,10 +1,11 @@
-"""Walk-forward backtest of a long-only, equal-weight, top-N portfolio.
+"""Daily, vectorised, close-to-close backtest of a long-only, equal-weight, top-N portfolio.
 
-The simulation steps through time one day at a time. At each rebalance it sees
-only the scores of the signal date, and it trades `trade_lag` days later, so a
-decision can never use a price from its own future. There is no shorting and no
-leverage: weights are non-negative and sum to at most 1, with the rest in cash
-earning nothing.
+There is no order book and no event queue: every day the holdings earn that
+day's close-to-close return, and on a rebalance date the weights are reset at
+that close. At each rebalance the simulation sees only the scores of the signal
+date, and it trades `trade_lag` days later, so a decision can never use a price
+from its own future. There is no shorting and no leverage: weights are
+non-negative and sum to at most 1, with the rest in cash earning nothing.
 """
 
 from __future__ import annotations
@@ -39,9 +40,13 @@ class BacktestConfig:
 class BacktestResult:
     """Daily value plus the audit trail of what was held and what trading cost.
 
-    `values` starts at the first trade date, already net of that day's costs,
-    from a starting stake of 1.0. `weights`, `turnover`, and `costs` have one
-    row per rebalance, indexed by trade date.
+    `values` starts at 1.0, the whole stake in cash, at the last close before
+    the first trade date; the next row is the first trade date, net of that
+    day's costs. Every return measured from the first value therefore includes
+    the cost of getting invested. `weights`, `turnover`, and `costs` have one
+    row per rebalance, indexed by trade date. `turnover` is two-sided: the sum
+    of the absolute weight changes, buys plus sells, so the initial build from
+    cash counts as 1.0 and a full switch from one name to another as 2.0.
     """
 
     values: pd.Series
@@ -50,8 +55,31 @@ class BacktestResult:
     turnover: pd.Series
     costs: pd.Series
 
-    def annual_turnover(self) -> float:
-        """Dollars traded per year as a multiple of portfolio value (buys plus sells)."""
+    @property
+    def first_trade_date(self) -> pd.Timestamp:
+        """Date of the first rebalance, one row after the start of `values`."""
+        return self.turnover.index[0]
+
+    def annual_turnover_one_way(self) -> float:
+        """Share of the portfolio replaced per year, leaving out the initial build.
+
+        Half of the two-sided turnover of every rebalance after the first: a
+        full switch from one name to another counts as 1.0, not 2.0. This is
+        the conventional turnover figure. Halving is exact while the portfolio
+        stays fully invested; when cash is being put to work or raised, buys and
+        sells differ and this is their average.
+        """
+        years = years_spanned(self.values)
+        if years <= 0:
+            return float("nan")
+        return float(0.5 * self.turnover.iloc[1:].sum() / years)
+
+    def annual_turnover_two_sided(self) -> float:
+        """Dollars bought plus dollars sold per year, as a multiple of portfolio value.
+
+        Includes the initial build from cash. This is the quantity costs are
+        charged on, so it is the one to multiply by `cost_bps`.
+        """
         years = years_spanned(self.values)
         return float(self.turnover.sum() / years) if years > 0 else float("nan")
 
@@ -84,13 +112,26 @@ def rebalance_schedule(
 def run_backtest(
     close: pd.DataFrame, scores: pd.DataFrame, config: BacktestConfig
 ) -> BacktestResult:
-    """Simulate the portfolio from the first trade date to the end of the data.
+    """Simulate the portfolio from the close before the first trade to the end of the data.
 
-    Between rebalances weights drift with prices. On a trade date the day's
-    return is earned on the old holdings first, then the portfolio moves to the
-    new targets and pays `cost_bps` on the absolute change in each weight. A
-    held name whose price goes missing is carried at its last price until the
-    next rebalance drops it; that understates the damage of a real delisting.
+    The value series opens at 1.0 in cash on the last date before the first
+    trade. Between rebalances weights drift with prices. On a trade date the
+    day's return is earned on the old holdings first, then the portfolio moves
+    to the new targets and pays `cost_bps` on the absolute change in each
+    weight.
+
+    Missing prices. Each holding is valued at its last valid close, so a day
+    without a price earns nothing and the whole move across the gap, loss or
+    gain, is booked on the day the price comes back. Only prices up to the
+    current day are used. Three consequences are approximations, not facts:
+      * a trade on a day without a price is booked at the last valid close,
+        which may be stale;
+      * a name whose price never comes back is carried at its last valid close
+        for the rest of the run, or until a rebalance drops it, and is then
+        sold at that stale price. No delisting return is applied, so the loss a
+        real delisting usually brings is missing and the result is too high;
+      * a name bought before it has ever had a price earns nothing until its
+        first close, and is valued from that close onwards.
     """
     if not close.index.equals(scores.index) or not close.columns.equals(scores.columns):
         raise ValueError("close and scores must share the same dates and tickers")
@@ -100,13 +141,18 @@ def run_backtest(
 
     signal_for_trade = {trade: signal for signal, trade in schedule}
     first_trade = schedule[0][1]
+    # trade_lag >= 1, so there is always a row before the first trade date.
+    start = close.index[close.index.get_loc(first_trade) - 1]
     days = close.index[close.index >= first_trade]
-    returns = close.pct_change(fill_method=None).fillna(0.0)
+    # Forward-filling looks backwards only: the return on the day a price comes
+    # back is measured from the last valid close before the gap.
+    last_valid_close = close.ffill()
+    returns = last_valid_close.pct_change(fill_method=None).fillna(0.0)
     cost_rate = config.cost_bps / 10_000.0
 
     weights = pd.Series(0.0, index=close.columns)
     value = 1.0
-    values: dict[pd.Timestamp, float] = {}
+    values: dict[pd.Timestamp, float] = {start: value}
     held: dict[pd.Timestamp, pd.Series] = {}
     turnover: dict[pd.Timestamp, float] = {}
     costs: dict[pd.Timestamp, float] = {}
@@ -137,8 +183,11 @@ def run_backtest(
 def benchmark_values(benchmark_close: pd.Series, portfolio_values: pd.Series) -> pd.Series:
     """Buy-and-hold benchmark over the portfolio's dates, rebased to the same 1.0 stake.
 
-    The portfolio's first value is one day's costs below 1.0, so the benchmark
-    is rebased to exactly 1.0 on that date: both start from the same money.
+    The portfolio's first value is 1.0 in cash at the close before its first
+    trade, and the benchmark is rebased to exactly 1.0 on that same date, so
+    both start from the same money before any cost is paid. The benchmark is
+    invested from that close and pays no costs; the portfolio is invested one
+    day later.
     """
     aligned = benchmark_close.reindex(portfolio_values.index)
     if aligned.isna().any():
