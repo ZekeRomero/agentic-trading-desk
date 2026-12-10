@@ -144,3 +144,20 @@ def test_cli_csv_defaults_to_spy_benchmark(source, tmp_path) -> None:
     source.daily_bars().to_csv(csv_path, index=False)
     with pytest.raises(ValueError, match="'SPY' is not in the price data"):
         main(["run", "--source", "csv", "--csv", str(csv_path), "--out-dir", str(tmp_path)])
+
+
+def test_report_measures_survivorship_on_the_delisted_names(report) -> None:
+    check = report["survivorship_check"]
+    assert check["delisted_names"] > 0
+    assert set(check) >= {"total_return_with_delisted", "total_return_survivors_only"}
+    assert "SYNTHETIC" in check["note"]
+
+
+def test_report_says_delisting_returns_were_applied(report) -> None:
+    assert report["data"]["delisting_returns_supplied"] is True
+    assert "Delisting returns are applied where the price file supplies them" in render_text(report)
+
+
+def test_report_flags_screen_look_ahead_without_unadjusted_prices(report) -> None:
+    assert report["data"]["screen_uses_unadjusted_prices"] is False
+    assert "adjusted closes" in render_text(report)

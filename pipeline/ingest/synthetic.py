@@ -25,12 +25,20 @@ class SyntheticPriceSource:
     Tickers are named SYN000, SYN001, ... so they cannot be mistaken for real
     symbols. Starting prices and volumes are spread widely on purpose, so some
     names fall under the universe floors and the screen has work to do.
+
+    A seeded share of names (`delist_fraction`, rounded down) delists at a
+    random date in the second half of the history, with a delisting return
+    drawn uniformly from `delist_return_range`. Those draws use their own
+    random stream, so every price of every other name, and of a delisted name
+    before its exit, is identical to a run with no delistings.
     """
 
     seed: int = 7
     n_tickers: int = 200
     n_days: int = 1260
     first_date: str = "2015-01-02"
+    delist_fraction: float = 0.1
+    delist_return_range: tuple[float, float] = (-0.8, 0.1)
     name: str = "synthetic"
     is_synthetic: bool = True
 
@@ -55,15 +63,39 @@ class SyntheticPriceSource:
                 "ticker": np.tile(tickers, self.n_days),
                 "close": close.ravel(),
                 "volume": volume.ravel(),
+                "delist_return": np.nan,
             }
         )
+        stocks = self._delist(stocks, dates, tickers)
         benchmark = pd.DataFrame(
             {
                 "date": dates,
                 "ticker": SYNTHETIC_BENCHMARK,
                 "close": 100.0 * np.cumprod(1.0 + market),
                 "volume": 1e8,
+                "delist_return": np.nan,
             }
         )
         bars = validate_bars(pd.concat([stocks, benchmark], ignore_index=True))
         return clip_dates(bars, start, end)
+
+    def _delist(
+        self, stocks: pd.DataFrame, dates: pd.DatetimeIndex, tickers: list[str]
+    ) -> pd.DataFrame:
+        """Cut the chosen names' history after their last bar; put the return on that bar."""
+        if not 0.0 <= self.delist_fraction <= 1.0:
+            raise ValueError("delist_fraction must be between 0 and 1")
+        count = int(self.n_tickers * self.delist_fraction)
+        if count == 0:
+            return stocks
+        rng = np.random.default_rng([self.seed, 1])
+        chosen = rng.choice(self.n_tickers, size=count, replace=False)
+        last_rows = rng.integers(self.n_days // 2, self.n_days - 1, size=count)
+        low, high = self.delist_return_range
+        returns = rng.uniform(low, high, size=count)
+        keep = pd.Series(True, index=stocks.index)
+        for index, last_row, value in zip(chosen, last_rows, returns, strict=True):
+            ticker = stocks["ticker"] == tickers[index]
+            keep &= ~(ticker & (stocks["date"] > dates[last_row]))
+            stocks.loc[ticker & (stocks["date"] == dates[last_row]), "delist_return"] = value
+        return stocks.loc[keep]

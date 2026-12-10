@@ -15,13 +15,51 @@ not evidence that a strategy works. Not investment advice.
 
 `ingest → universe floor → factors → cross-sectional scores → factor evaluation → backtest → report`
 
-Run it with `uv run python -m pipeline run`.
+Run it with `uv run python -m pipeline run`. `uv run python -m pipeline fetch
+--tickers ...` fills a local Stooq cache and writes a bars CSV (never run
+against the live service; see below).
+
+## What the research changed
+
+Sources were public documentation and well-known papers; nothing is copied.
+
+- **Delisting returns (adopted).** Shumway (1997, *Journal of Finance*, "The
+  Delisting Bias in CRSP Data") showed that missing returns for stocks
+  delisted for poor performance bias measured returns upwards. Standard
+  practice is to book a delisting return on the period after the last trade.
+  Here a source may supply `delist_return` on a stock's last bar; it is booked
+  on the next row in both the backtest and the forward returns used for
+  factor evaluation, so the two now agree on delisted names.
+- **Survivorship bias is measured, not only warned about.** When delistings are
+  present, the report reruns the backtest with every delisted name removed, as
+  a source that lists only today's survivors would, and prints both results.
+- **Unadjusted prices for the screen (adopted).** Adjusted closes rescale the
+  past with later corporate actions, so screening on them leaks the future.
+  When a source supplies `unadjusted_close` and `unadjusted_volume`, the
+  universe screen uses them; returns still come from adjusted closes.
+- **Free daily prices: Stooq (adopted, untested live).** Public descriptions
+  give a per-symbol endpoint, `https://stooq.com/q/d/l/?s=<symbol>.us&i=d`,
+  returning CSV headed `Date,Open,High,Low,Close,Volume`. A third-party API
+  catalogue (apis.io) states that an API key from a form on the site has been
+  required since early 2026, that a daily request quota applies, and that use
+  is free for non-commercial purposes; this was not checked against Stooq's
+  own terms, which the owner should read before use. No public source found
+  says whether `Close` is split- and dividend-adjusted, and no evidence was
+  found that Stooq keeps history for delisted US stocks; both are recorded as
+  limits below.
+- **Secret scanning in CI.** gitleaks-action v2's README: checkout with full
+  history (`fetch-depth: 0`), pass `GITHUB_TOKEN`; a free `GITLEAKS_LICENSE`
+  is needed only for organisation-owned repositories.
 
 ## Implemented
 
 | Workflow feature | Here | Notes |
 | --- | --- | --- |
-| Data behind one loader interface | `pipeline/ingest/` | `PriceSource` protocol; CSV, synthetic, and yfinance adapters. Canonical bars: `date, ticker, close, volume`, with `close` already adjusted |
+| Data behind one loader interface | `pipeline/ingest/` | `PriceSource` protocol; CSV, synthetic, yfinance, and Stooq adapters. Canonical bars: `date, ticker, close, volume`, with `close` already adjusted. Optional: `delist_return` (final bar only, at least -100%), and `unadjusted_close` with `unadjusted_volume` (together or not at all), all validated at the boundary |
+| Delisting returns | `pipeline/delisting.py` | Booked on the row after the last bar in the backtest (the position then turns to cash and is never bought again) and in forward returns (the period ends at the delisting proceeds). Synthetic data delists a seeded 10% of names in the second half, with returns drawn from -80% to +10%, using a separate random stream so other prices are unchanged |
+| Survivorship check | `pipeline/report.py` | Backtest rerun without the delisted names; both total returns reported |
+| Unadjusted screen | `pipeline/universe.py` (`screen_inputs`) | Unadjusted close and volume used for the floors when supplied |
+| Free price source with cache | `pipeline/ingest/stooq_source.py`, `fetch` CLI command | Strict CSV parsing (exact header, ISO dates, positive prices, high/low consistency, increasing dates, known error bodies). Only valid downloads are cached, under gitignored `data/cache/stooq/`. The API key comes from `STOOQ_API_KEY` and never reaches the cache or an error message. Tested only against made-up fixtures |
 | Universe screen applied before factors | `pipeline/universe.py`, `config/universe.yaml` | Minimum price and minimum median dollar volume over a trailing window |
 | Point-in-time factors over a trailing window | `pipeline/factors/price.py` | 12-1 momentum (trend) and low volatility. The row for date t uses closes up to t only. Low volatility needs a full 126-day window of listing history and at least 90% of the returns in it, so a few missing bars do not blank a stock for six months |
 | Cross-sectional rank and z-score | `pipeline/factors/cross_section.py` | Computed inside the eligible universe; z-scores capped at ±3; equal-weight composite |
@@ -57,7 +95,7 @@ Run it with `uv run python -m pipeline run`.
 | Sector grouping and sector-neutral returns | Needs sector data, which no ingested source provides yet |
 | Volume-limited fills, slippage and market-impact models | The desk trades small sums in liquid names once the floor is applied; a flat cost keeps the accounting checkable by hand. Revisit before trusting results on thin names |
 | Intraday bars, a trading calendar, order types | The desk does not trade intraday. Dates are whatever the price file contains |
-| Split and dividend adjustment, delisting returns | Adapters must supply adjusted closes. Free sources drop delisted stocks, so real-data backtests carry survivorship bias; the report says so each time |
+| Split and dividend adjustment; a source of delisting returns | Adapters must supply adjusted closes. The code applies delisting returns, but no free source ingested here supplies them, so real-data backtests still carry survivorship bias; the report says so each time |
 | Quality, value, and insider-buying factors; short-term reversal | The first three need filings data that is not ingested yet. Reversal is not among the signals the plan endorses |
 | Parameter search, held-out period handling | Nothing is fitted in this slice. The plan's held-out period, looked at once, comes with the first parameter that is tuned |
 | Position sizing from invalidation levels, risk limits | Belongs to `pipeline/risk/` in a later phase |
@@ -68,24 +106,22 @@ Run it with `uv run python -m pipeline run`.
 ## Known limits
 
 - Costs shrink the whole portfolio in proportion instead of being paid from cash.
-- **Evaluation and backtest disagree about names with missing prices.** Factor
-  evaluation drops a name from a period when its price is missing at the start
-  or the end of that period. The backtest keeps holding it. A stock that stops
-  trading mid-period is therefore absent from the IC and quantile returns but
-  still in the portfolio.
-- **Missing prices in the backtest.** A holding is valued at its last valid
-  close. A gap that ends is handled correctly: the whole move is booked on the
-  day the price returns. A name whose price never returns is carried at its
-  last close for the rest of the run, or until a rebalance drops it, and is
-  then sold at that stale price. No delisting return is applied, so a real
-  delisting loss is missing and the result is too high. A trade on a day with no
-  price is likewise booked at the last valid close.
-- **The universe screen carries look-ahead on adjusted prices.** The price floor
-  and the dollar volume are computed on whatever closes are supplied. Split- and
-  dividend-adjusted closes rescale past prices using corporate actions that
-  happened later, so the screen on a past date does not see the price a trader
-  saw that day. Fixing this needs unadjusted closes for the screen alongside
-  adjusted closes for returns.
+- **Stocks that stop trading without a delisting return.** Where a source
+  gives `delist_return`, evaluation and backtest agree. Where it does not,
+  factor evaluation drops the name from the period while the backtest carries
+  it at its last valid close until a rebalance sells it at that stale price, so
+  a real delisting loss is missing and the result is too high. A delisting on
+  the last row of the data has no later row and is ignored.
+- **Missing prices in the backtest.** A gap that ends is handled correctly: the
+  whole move is booked on the day the price returns. A trade on a day with no
+  price is booked at the last valid close.
+- **The universe screen carries look-ahead unless unadjusted prices are
+  supplied.** With adjusted closes only, the floors see past prices rescaled by
+  later corporate actions; the report prints a warning in that case. None of
+  the current adapters (CSV aside) supplies unadjusted columns.
+- **The survivorship check is a rerun, not a correction.** It shows how much
+  dropping the delisted names changes the result on the data supplied; on a
+  source that already lacks delisted names it cannot see anything.
 - **IC t-statistics are optimistic.** They assume the sampled periods are
   independent and make no adjustment for the number of factors or settings
   examined (no multiple-testing correction).
@@ -99,18 +135,34 @@ Run it with `uv run python -m pipeline run`.
   gap does not raise a stock's measured volatility.
 - The benchmark is invested from the close before the portfolio's first trade
   and pays no costs; the portfolio is in cash for that one day.
-- The yfinance adapter has never been run against the live service.
+- The yfinance and Stooq adapters have never been run against the live
+  services. Whether Stooq's `Close` is adjusted is unverified; its ticker
+  mapping (lower case plus `.us`) is taken from public descriptions.
 - The universe floors and the 10 bps cost are starting values, not calibrated.
 
 ## Next
 
-Not implemented; listed so the gaps above have an owner:
+Not implemented; listed so the gaps above have an owner. The first five come
+from the current build request and were deferred for time:
 
-- Delisting returns, so a stock that stops trading books a loss instead of
-  being carried at its last price.
-- A long-short (top-minus-bottom) return series, as a diagnostic alongside the
-  long-only portfolio.
-- Newey-West (autocorrelation-robust) standard errors for IC and alpha, and a
-  multiple-testing adjustment.
+- **Factor evaluation depth.** A top-minus-bottom quantile return series with
+  Newey-West (1987, *Econometrica*) standard errors written by hand; IC at
+  several horizons (decay); IC by sub-period; all factors on one date grid;
+  and a multiple-testing note that states the hurdle used (Harvey, Liu and Zhu,
+  2016, *Review of Financial Studies*, argue for t above about 3) and how many
+  factors and variants were tried.
+- **Portfolio construction options.** Hold bands (buy top N, sell below rank
+  M), score or inverse-volatility weights with a per-name cap, and a
+  spread-aware cost that scales with a liquidity bucket, compared net of cost
+  on the same data.
+- **Validation tooling.** An in-sample / held-out split fixed in config before
+  any run, walk-forward evaluation, bootstrap intervals for Sharpe and excess
+  return, and the deflated Sharpe ratio (Bailey and López de Prado, 2014)
+  given the number of variants tried; the report would lead with held-out
+  figures.
+- **A tear sheet.** `python -m pipeline report` writing self-contained HTML
+  with hand-drawn inline SVG (equity vs benchmark, drawdown, rolling beta,
+  quantile bars, IC decay) plus Markdown, caveats first.
+- **A source of delisting returns and unadjusted prices** for real data. The
+  code path exists; no free source here supplies them.
 - Factor neutralisation (sector, size, beta) before scoring.
-- Unadjusted closes for the universe screen.

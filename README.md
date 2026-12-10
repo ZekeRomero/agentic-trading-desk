@@ -4,7 +4,9 @@
 plain Python with no model calls. One command loads daily prices, applies a
 price and liquidity floor, scores stocks on two price factors, evaluates the
 factors, and runs a long-only backtest against a benchmark. It runs on
-synthetic or local-file prices and has never been run on real market data.
+synthetic or local-file prices and has never been run on real market data. A
+free-source (Stooq) price adapter exists but has never been run against the
+live service.
 
 **What it is being built towards:** a local, multi-agent research and trading
 desk on Claude Code. That desk is the design target, not a working system. No
@@ -24,9 +26,16 @@ agent, no trading, no live data feed, no database, and no dashboard exist yet.
 
 `ingest → universe floor → factors → cross-sectional scores → factor evaluation → backtest → report`
 
-- **Ingest.** Daily bars (`date, ticker, close, volume`) from a CSV file or a
-  seeded synthetic generator, validated at the boundary.
-- **Universe floor.** Minimum price and minimum median dollar volume.
+- **Ingest.** Daily bars (`date, ticker, close, volume`) from a CSV file, a
+  seeded synthetic generator, or a cached Stooq download, validated at the
+  boundary. Optional columns: `delist_return` on a stock's last bar, and
+  `unadjusted_close` with `unadjusted_volume` for the screen.
+- **Delistings.** Where supplied, a delisting return is booked the day after a
+  stock's last bar in both the backtest and the factor evaluation, and the
+  report reruns the backtest without the delisted names to show the
+  survivorship effect.
+- **Universe floor.** Minimum price and minimum median dollar volume, on
+  unadjusted prices when the source supplies them.
 - **Factors.** 12-1 momentum and low volatility, z-scored across the eligible
   stocks on each date and averaged into a composite.
 - **Evaluation.** Rank information coefficient, mean forward return by
@@ -101,11 +110,36 @@ uv sync
 uv run pytest
 uv run python -m pipeline run        # whole research loop on SYNTHETIC prices
 uv run python -m pipeline run --source csv --csv bars.csv --benchmark SPY
+# Stooq: NEVER RUN against the live service; tested only on made-up fixtures.
+# Read Stooq's terms first; an API key, if needed, goes in STOOQ_API_KEY.
+uv run python -m pipeline fetch --tickers AAPL MSFT SPY   # cache + data/prices/stooq_bars.csv
 ```
 
 The run prints a report and writes `report.txt` and `report.json` to
 `data/reports/` (gitignored). A CSV needs the columns `date,ticker,close,volume`
 with split- and dividend-adjusted closes, and must include the benchmark ticker.
+
+Sample output, abridged, from `uv run python -m pipeline run` (default seed).
+**These prices are SYNTHETIC random numbers; the figures show the code runs
+and say nothing about any market or strategy.**
+
+```text
+!! SYNTHETIC DATA: prices were produced by a random-number generator. These results show that the code runs. They are not evidence that any strategy works.
+!! Not investment advice.
+...
+Data: synthetic, 200 tickers, 2015-01-02 to 2019-10-31; benchmark SYNMKT
+Eligible after price and volume floor on last date: 63
+...
+  composite (21-day forward return, 1-day lag)
+    rank IC: mean=-0.008 t=-0.399 hit rate=44.68% periods=47
+...
+                             portfolio   benchmark
+  Total return                 -16.69%     -19.49%
+  Sharpe (rf = 0)               -0.217      -0.284
+...
+SURVIVORSHIP CHECK (20 delisted names)
+  Total return with delisted names: -16.69%; survivors only: -11.44%
+```
 
 Results on synthetic prices show that the code runs. They are not evidence that
 any strategy works. What the pipeline covers and leaves out is in

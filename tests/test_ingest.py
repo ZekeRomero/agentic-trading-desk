@@ -56,7 +56,8 @@ def test_synthetic_is_labelled_and_uses_fake_tickers() -> None:
 def test_synthetic_has_one_row_per_date_and_ticker() -> None:
     table = SyntheticPriceSource(seed=3, n_tickers=5, n_days=10).daily_bars()
     assert len(table) == 10 * 6
-    assert list(table.columns) == list(BAR_COLUMNS)
+    assert list(table.columns) == [*BAR_COLUMNS, "delist_return"]
+    assert table["delist_return"].isna().all()
     assert (table["close"] > 0).all()
 
 

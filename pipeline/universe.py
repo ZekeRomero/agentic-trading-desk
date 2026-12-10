@@ -8,6 +8,8 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
+from pipeline.ingest.base import PricePanel
+
 DEFAULT_UNIVERSE_PATH = Path("config/universe.yaml")
 
 
@@ -48,7 +50,8 @@ def eligible_mask(close: pd.DataFrame, volume: pd.DataFrame, rules: UniverseRule
     split- and dividend-adjusted closes, a past price has been rescaled by
     corporate actions that happened later, so the price floor and the dollar
     volume on a past date are not what a trader saw that day: the screen
-    carries look-ahead. Removing it needs unadjusted closes for the screen.
+    carries look-ahead. Pass unadjusted closes and volumes (see
+    `screen_inputs`) to remove it.
     """
     window = rules.liquidity_window_days
     dollar_volume = close * volume
@@ -56,3 +59,13 @@ def eligible_mask(close: pd.DataFrame, volume: pd.DataFrame, rules: UniverseRule
     price_ok = close >= rules.min_price
     liquidity_ok = median_dollar_volume >= rules.min_median_dollar_volume
     return price_ok & liquidity_ok
+
+
+def screen_inputs(panel: PricePanel) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Close and volume for the screen: unadjusted when the source supplied them.
+
+    Returns still come from the adjusted closes; only the floors use these.
+    """
+    if panel.unadjusted_close is not None and panel.unadjusted_volume is not None:
+        return panel.unadjusted_close, panel.unadjusted_volume
+    return panel.close, panel.volume

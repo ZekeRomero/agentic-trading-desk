@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 
 from pipeline.backtest.metrics import years_spanned
+from pipeline.delisting import delisting_exits, with_delisting_proceeds
 
 
 @dataclass(frozen=True)
@@ -110,7 +111,10 @@ def rebalance_schedule(
 
 
 def run_backtest(
-    close: pd.DataFrame, scores: pd.DataFrame, config: BacktestConfig
+    close: pd.DataFrame,
+    scores: pd.DataFrame,
+    config: BacktestConfig,
+    delist_return: pd.DataFrame | None = None,
 ) -> BacktestResult:
     """Simulate the portfolio from the close before the first trade to the end of the data.
 
@@ -126,12 +130,17 @@ def run_backtest(
     current day are used. Three consequences are approximations, not facts:
       * a trade on a day without a price is booked at the last valid close,
         which may be stale;
-      * a name whose price never comes back is carried at its last valid close
-        for the rest of the run, or until a rebalance drops it, and is then
-        sold at that stale price. No delisting return is applied, so the loss a
+      * a name whose price never comes back and has no `delist_return` is
+        carried at its last valid close for the rest of the run, or until a
+        rebalance drops it, and is then sold at that stale price, so the loss a
         real delisting usually brings is missing and the result is too high;
       * a name bought before it has ever had a price earns nothing until its
         first close, and is valued from that close onwards.
+
+    Delistings. When `delist_return` is given, a name with a delisting return
+    on its last bar earns that return on the next row and its weight then
+    moves to cash, free of cost. A name that has already exited is never
+    bought again, even if a score for it is supplied.
     """
     if not close.index.equals(scores.index) or not close.columns.equals(scores.columns):
         raise ValueError("close and scores must share the same dates and tickers")
@@ -146,7 +155,16 @@ def run_backtest(
     days = close.index[close.index >= first_trade]
     # Forward-filling looks backwards only: the return on the day a price comes
     # back is measured from the last valid close before the gap.
-    last_valid_close = close.ffill()
+    exits: dict[str, pd.Timestamp] = {}
+    priced = close
+    if delist_return is not None:
+        delist_return = delist_return.reindex_like(close)
+        exits = delisting_exits(close, delist_return)
+        priced = with_delisting_proceeds(close, delist_return)
+    exiting_on: dict[pd.Timestamp, list[str]] = {}
+    for ticker, exit_day in exits.items():
+        exiting_on.setdefault(exit_day, []).append(ticker)
+    last_valid_close = priced.ffill()
     returns = last_valid_close.pct_change(fill_method=None).fillna(0.0)
     cost_rate = config.cost_bps / 10_000.0
 
@@ -161,8 +179,12 @@ def run_backtest(
         growth = 1.0 + float((weights * returns.loc[day]).sum())
         weights = weights * (1.0 + returns.loc[day]) / growth
         value *= growth
+        if day in exiting_on:
+            weights.loc[exiting_on[day]] = 0.0
         if day in signal_for_trade:
             target = target_weights(scores.loc[signal_for_trade[day]], config.top_n)
+            gone = [ticker for ticker, exit_day in exits.items() if exit_day <= day]
+            target.loc[gone] = 0.0
             traded = float((target - weights).abs().sum())
             costs[day] = value * cost_rate * traded
             value -= costs[day]

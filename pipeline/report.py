@@ -13,8 +13,8 @@ from pipeline.backtest.engine import BacktestConfig, benchmark_values, run_backt
 from pipeline.backtest.metrics import excess_summary, performance_summary, relative_summary
 from pipeline.factors.cross_section import COMPOSITE, build_scores
 from pipeline.factors.evaluate import evaluate_factor
-from pipeline.ingest.base import PriceSource, to_panel
-from pipeline.universe import UniverseRules, eligible_mask
+from pipeline.ingest.base import PricePanel, PriceSource, to_panel
+from pipeline.universe import UniverseRules, eligible_mask, screen_inputs
 
 SYNTHETIC_WARNING = (
     "SYNTHETIC DATA: prices were produced by a random-number generator. These results show "
@@ -26,12 +26,53 @@ BACKTEST_CAVEATS = (
     "If the price file holds only stocks that still trade today, results are biased upwards "
     "(survivorship bias).",
     "Costs are a flat proportional charge; real fills, spreads, and market impact differ.",
-    "A held stock that stops trading is carried at its last price; no delisting loss is booked, "
-    "which also biases results upwards.",
+    "Delisting returns are applied where the price file supplies them. A held stock that stops "
+    "trading without one is carried at its last price and no delisting loss is booked, which "
+    "also biases results upwards.",
     "IC t-statistics treat periods as independent and carry no multiple-testing adjustment; "
     "alpha and beta are reported without standard errors.",
     "Published factor returns have shrunk after publication; discount any result heavily.",
 )
+
+
+SCREEN_LOOK_AHEAD = (
+    "The universe screen ran on adjusted closes, which rescale past prices using later "
+    "corporate actions, so the floors carry look-ahead; supply unadjusted_close and "
+    "unadjusted_volume to remove it."
+)
+SURVIVORSHIP_NOTE = (
+    "Same backtest rerun with every delisted name removed from the data, as a source listing "
+    "only today's survivors would. On SYNTHETIC data the gap shows the code path works; it "
+    "is not a measurement of any market."
+)
+
+
+def _backtest(stocks: PricePanel, rules: UniverseRules, config: BacktestConfig):
+    """Screen, score, and backtest one panel; shared by the main run and the survivorship check."""
+    eligible = eligible_mask(*screen_inputs(stocks), rules)
+    scores = build_scores(stocks.close, eligible)
+    result = run_backtest(stocks.close, scores[COMPOSITE], config, stocks.delist_return)
+    return eligible, scores, result
+
+
+def _survivorship_check(
+    stocks: PricePanel, rules: UniverseRules, config: BacktestConfig, with_delisted: float
+) -> dict[str, Any] | None:
+    """Total return with the delisted names versus without them, or None if none delisted."""
+    if stocks.delist_return is None:
+        return None
+    delisted = [str(t) for t in stocks.delist_return.columns[stocks.delist_return.notna().any()]]
+    if not delisted:
+        return None
+    _, _, survivors = _backtest(stocks.drop_tickers(delisted), rules, config)
+    survivors_only = performance_summary(survivors.values)["total_return"]
+    return {
+        "delisted_names": len(delisted),
+        "total_return_with_delisted": with_delisted,
+        "total_return_survivors_only": survivors_only,
+        "survivors_only_minus_with_delisted": survivors_only - with_delisted,
+        "note": SURVIVORSHIP_NOTE,
+    }
 
 
 def run_research(
@@ -49,13 +90,16 @@ def run_research(
     benchmark_close = panel.close[benchmark]
     stocks = panel.without(benchmark)
 
-    eligible = eligible_mask(stocks.close, stocks.volume, rules)
-    scores = build_scores(stocks.close, eligible)
+    eligible, scores, result = _backtest(stocks, rules, config)
     evaluations = {
-        name: evaluate_factor(score, stocks.close, horizon, quantiles, config.trade_lag).to_dict()
+        name: evaluate_factor(
+            score, stocks.close, horizon, quantiles, config.trade_lag, stocks.delist_return
+        ).to_dict()
         for name, score in scores.items()
     }
-    result = run_backtest(stocks.close, scores[COMPOSITE], config)
+    portfolio = performance_summary(result.values)
+    unadjusted = stocks.unadjusted_close is not None
+    delistings = stocks.delist_return is not None and bool(stocks.delist_return.notna().any().any())
     benchmark_series = benchmark_values(benchmark_close, result.values)
     latest = scores[COMPOSITE].iloc[-1].dropna().sort_values(ascending=False)
 
@@ -68,8 +112,12 @@ def run_research(
             "tickers": int(stocks.close.shape[1]),
             "eligible_on_last_date": int(eligible.iloc[-1].sum()),
             "benchmark": benchmark,
+            "delisting_returns_supplied": delistings,
+            "screen_uses_unadjusted_prices": unadjusted,
         },
-        "warnings": ([SYNTHETIC_WARNING] if source.is_synthetic else []) + list(BACKTEST_CAVEATS),
+        "warnings": ([SYNTHETIC_WARNING] if source.is_synthetic else [])
+        + list(BACKTEST_CAVEATS)
+        + ([] if unadjusted else [SCREEN_LOOK_AHEAD]),
         "universe_rules": vars(rules),
         "factor_evaluation": evaluations,
         "ranking": {
@@ -91,11 +139,12 @@ def run_research(
                 "annual_two_sided_incl_initial": result.annual_turnover_two_sided(),
             },
             "total_costs": float(result.costs.sum()),
-            "portfolio": performance_summary(result.values),
+            "portfolio": portfolio,
             "benchmark": performance_summary(benchmark_series),
             "excess": excess_summary(result.values, benchmark_series),
             "relative": relative_summary(result.values, benchmark_series),
         },
+        "survivorship_check": _survivorship_check(stocks, rules, config, portfolio["total_return"]),
     }
     return _json_safe(report)
 
@@ -198,6 +247,15 @@ def render_text(report: dict[str, Any]) -> str:
         f"{_pct(relative['tracking_error'])}   Information ratio "
         f"{_num(relative['information_ratio'])}",
     ]
+    check = report.get("survivorship_check")
+    if check:
+        lines += [
+            "",
+            f"SURVIVORSHIP CHECK ({check['delisted_names']} delisted names)",
+            f"  Total return with delisted names: {_pct(check['total_return_with_delisted'])}; "
+            f"survivors only: {_pct(check['total_return_survivors_only'])}",
+            f"  {check['note']}",
+        ]
     if data["synthetic"]:
         lines += ["", f"!! {SYNTHETIC_WARNING}"]
     return "\n".join(lines) + "\n"

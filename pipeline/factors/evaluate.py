@@ -15,6 +15,8 @@ from dataclasses import asdict, dataclass
 import numpy as np
 import pandas as pd
 
+from pipeline.delisting import with_delisting_proceeds
+
 
 @dataclass(frozen=True)
 class ICSummary:
@@ -45,22 +47,31 @@ class FactorEvaluation:
         return asdict(self)
 
 
-def forward_returns(close: pd.DataFrame, horizon: int, lag: int = 1) -> pd.DataFrame:
+def forward_returns(
+    close: pd.DataFrame,
+    horizon: int,
+    lag: int = 1,
+    delist_return: pd.DataFrame | None = None,
+) -> pd.DataFrame:
     """Return earned from the close `lag` days after t to `horizon` days after that.
 
     The lag matters: a score computed from the close on t cannot be traded at
     that same close, so measuring from t itself would credit the factor with a
     day nobody could have captured.
 
-    A name with no price at either end of the period has no forward return and
-    drops out of that period's statistics. The backtest does not drop it: it
-    keeps holding the name at its last valid price. So a stock that stops
-    trading mid-period is missing here and still held there, and the two can
-    disagree about what was tradable.
+    With `delist_return`, a stock that delists inside the period ends it at
+    its delisting proceeds (last close x (1 + delisting return)), the same
+    value the backtest books. Without it, or for a stock that stops trading
+    with no delisting return, a missing price at either end of the period
+    means no forward return and the name drops out of that period, while the
+    backtest keeps holding it at its last valid price.
     """
     if horizon < 1 or lag < 0:
         raise ValueError("horizon must be at least 1 and lag at least 0")
-    return close.shift(-(lag + horizon)) / close.shift(-lag) - 1.0
+    exit_prices = close
+    if delist_return is not None:
+        exit_prices = with_delisting_proceeds(close, delist_return.reindex_like(close))
+    return exit_prices.shift(-(lag + horizon)) / close.shift(-lag) - 1.0
 
 
 def sample_periods(factor: pd.DataFrame, horizon: int, lag: int) -> pd.DatetimeIndex:
@@ -154,12 +165,17 @@ def _mean_or_nan(values: pd.Series) -> float:
 
 
 def evaluate_factor(
-    factor: pd.DataFrame, close: pd.DataFrame, horizon: int = 21, quantiles: int = 5, lag: int = 1
+    factor: pd.DataFrame,
+    close: pd.DataFrame,
+    horizon: int = 21,
+    quantiles: int = 5,
+    lag: int = 1,
+    delist_return: pd.DataFrame | None = None,
 ) -> FactorEvaluation:
     """Run every diagnostic for one factor on non-overlapping `horizon`-day periods."""
     periods = sample_periods(factor, horizon, lag)
     sampled_factor = factor.loc[periods]
-    sampled_forward = forward_returns(close, horizon, lag).loc[periods]
+    sampled_forward = forward_returns(close, horizon, lag, delist_return).loc[periods]
     by_quantile = quantile_returns(sampled_factor, sampled_forward, quantiles)
     means = {int(bucket): _mean_or_nan(by_quantile[bucket]) for bucket in by_quantile.columns}
     return FactorEvaluation(

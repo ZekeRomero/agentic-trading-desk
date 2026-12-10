@@ -84,10 +84,17 @@ section as pieces land.
 Built (see `docs/research-pipeline-spec.md` for scope and limits):
 
 - `pipeline/ingest/` — `PriceSource` interface for daily bars; CSV adapter;
-  seeded SYNTHETIC generator; yfinance adapter (never run against the live
-  service, needs `uv sync --extra yfinance`).
+  seeded SYNTHETIC generator (with seeded delistings); yfinance adapter (never
+  run against the live service, needs `uv sync --extra yfinance`); Stooq
+  adapter with a cache in `data/cache/stooq/` and the `fetch` command (never
+  run against the live service; tested only on made-up fixtures; whether its
+  closes are adjusted is unverified). Optional bar columns: `delist_return`,
+  and `unadjusted_close` with `unadjusted_volume`.
+- `pipeline/delisting.py` — delisting returns booked on the row after a
+  stock's last bar, in the backtest and in factor evaluation; the report
+  reruns the backtest without delisted names as a survivorship check.
 - `config/universe.yaml` and `pipeline/universe.py` — price and dollar-volume
-  floor, applied before factors.
+  floor, applied before factors; uses unadjusted prices when supplied.
 - `pipeline/factors/` — 12-1 momentum, low volatility, cross-sectional z-score
   and composite; evaluation (rank IC, quantile returns, turnover).
 - `pipeline/backtest/` — daily close-to-close, long-only top-N backtest with
@@ -98,9 +105,14 @@ Built (see `docs/research-pipeline-spec.md` for scope and limits):
   writes a text and JSON report to `data/reports/`.
 - `tests/` — includes look-ahead tests; keep them passing when touching factors,
   the universe mask, or the backtest.
+- `.github/workflows/ci.yml` — tests and ruff with `uv`, and a gitleaks
+  secret scan.
 
-Not built: DuckDB and SQLite stores, `python -m pipeline.ingest`, EDGAR and news
-ingest, fundamentals-based factors, the insider classifier, `pipeline/events/`,
+Not built: Newey-West and IC-decay evaluation, hold bands and alternative
+weighting or cost models, held-out and walk-forward validation, the deflated
+Sharpe ratio, the HTML tear sheet (see the spec's "Next"), DuckDB and SQLite
+stores, `python -m pipeline.ingest`, EDGAR and news ingest, fundamentals-based
+factors, the insider classifier, `pipeline/events/`,
 `pipeline/risk/`, `limits.example.yaml`, schemas, agents, commands, the MCP
 server, the dashboard, and the order gate. No result from real market data
 exists; synthetic results are not evidence.

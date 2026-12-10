@@ -16,7 +16,9 @@ class CsvPriceSource:
     """Reads one long CSV with the columns date, ticker, close, volume.
 
     The file's `close` must be split- and dividend-adjusted; this adapter cannot
-    tell and does not adjust anything.
+    tell and does not adjust anything. Optional columns: `delist_return` on a
+    stock's final bar, and `unadjusted_close` with `unadjusted_volume` for the
+    universe screen (see `pipeline.ingest.base`).
     """
 
     path: Path
