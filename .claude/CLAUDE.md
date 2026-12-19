@@ -76,7 +76,7 @@ build ahead of the current phase.
 
 ## Status
 
-The design is in `Local Agentic Trading Research Team — Plan & Implementation.md`;
+The design is in `docs/agent-desk-design.md`;
 its "Decisions and revisions" section overrides the rest of that document.
 The layout below is the target; only what is listed here exists. Update this
 section as pieces land.
