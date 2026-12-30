@@ -150,11 +150,8 @@ def run_backtest(
 
     signal_for_trade = {trade: signal for signal, trade in schedule}
     first_trade = schedule[0][1]
-    # trade_lag >= 1, so there is always a row before the first trade date.
     start = close.index[close.index.get_loc(first_trade) - 1]
     days = close.index[close.index >= first_trade]
-    # Forward-filling looks backwards only: the return on the day a price comes
-    # back is measured from the last valid close before the gap.
     exits: dict[str, pd.Timestamp] = {}
     priced = close
     if delist_return is not None:

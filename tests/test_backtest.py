@@ -70,8 +70,6 @@ def test_backtest_follows_the_chosen_stock_from_the_day_after_the_trade() -> Non
     close = frame({"UP": [10.0, 10.0, 11.0, 12.1], "FLAT": [5.0, 5.0, 5.0, 5.0]})
     scores = frame({"UP": [1.0] * 4, "FLAT": [0.0] * 4})
     result = run_backtest(close, scores, BacktestConfig(top_n=1, rebalance_every=10, cost_bps=0))
-    # Signal on day 0 (the stake still in cash), bought at the close of day 1, then +10% on
-    # each of days 2 and 3.
     assert result.values.index[0] == close.index[0]
     assert result.first_trade_date == close.index[1]
     assert list(result.values) == pytest.approx([1.0, 1.0, 1.1, 1.21])
@@ -81,7 +79,6 @@ def test_return_on_the_trade_day_itself_is_not_earned() -> None:
     close = frame({"JUMP": [10.0, 20.0, 20.0], "FLAT": [5.0, 5.0, 5.0]})
     scores = frame({"JUMP": [1.0] * 3, "FLAT": [0.0] * 3})
     result = run_backtest(close, scores, BacktestConfig(top_n=1, rebalance_every=10, cost_bps=0))
-    # The doubling happens between the signal close and the trade close: missed entirely.
     assert list(result.values) == pytest.approx([1.0, 1.0, 1.0])
 
 
@@ -106,7 +103,6 @@ def test_full_switch_pays_cost_on_the_sale_and_the_purchase() -> None:
     scores = frame({"A": [1.0, 1.0, 0.0, 0.0, 0.0], "B": [0.0, 0.0, 1.0, 1.0, 1.0]})
     config = BacktestConfig(top_n=1, rebalance_every=2, cost_bps=100)
     result = run_backtest(close, scores, config)
-    # Buy A (traded 1.0), then sell A and buy B (traded 2.0) on a stake already down 1%.
     assert list(result.turnover) == pytest.approx([1.0, 2.0])
     assert list(result.costs) == pytest.approx([0.01, 0.99 * 0.02])
     assert result.values.iloc[-1] == pytest.approx(0.99 * 0.98)
@@ -124,7 +120,6 @@ def test_rebalance_back_to_equal_weight_trades_only_the_drift() -> None:
     close = frame({"A": [10.0, 10.0, 30.0, 30.0], "B": [10.0, 10.0, 10.0, 10.0]})
     scores = frame({"A": [1.0] * 4, "B": [1.0] * 4})
     result = run_backtest(close, scores, BacktestConfig(top_n=2, rebalance_every=2, cost_bps=0))
-    # After A triples the weights are 0.75 / 0.25; back to 0.5 / 0.5 trades 0.25 each way.
     assert result.turnover.iloc[1] == pytest.approx(0.5)
 
 
@@ -193,7 +188,6 @@ def test_held_name_that_never_trades_again_is_carried_at_its_last_price() -> Non
     close = frame({"A": [10.0, 10.0, np.nan, np.nan]})
     scores = frame({"A": [1.0] * 4})
     result = run_backtest(close, scores, BacktestConfig(top_n=1, rebalance_every=10, cost_bps=0))
-    # A known limit, not a feature: no delisting loss is ever booked.
     assert list(result.values) == pytest.approx([1.0, 1.0, 1.0, 1.0])
 
 
@@ -201,7 +195,6 @@ def test_name_that_stops_trading_is_sold_at_its_last_price_at_the_next_rebalance
     close = frame({"GONE": [10.0, 10.0, 5.0, np.nan, np.nan, np.nan], "LIVE": [20.0] * 6})
     scores = frame({"GONE": [1.0, 1.0, 1.0, np.nan, np.nan, np.nan], "LIVE": [0.0] * 6})
     result = run_backtest(close, scores, BacktestConfig(top_n=1, rebalance_every=3, cost_bps=0))
-    # Bought at 10, last seen at 5, swapped for LIVE on day 4 as if 5 were still obtainable.
     assert result.weights.iloc[-1].to_dict() == {"GONE": 0.0, "LIVE": 1.0}
     assert list(result.values) == pytest.approx([1.0, 1.0, 0.5, 0.5, 0.5, 0.5])
 
@@ -222,7 +215,6 @@ def test_two_sided_annual_turnover_matches_hand_calculation() -> None:
     close = frame({"A": [10.0] * 253})
     scores = frame({"A": [1.0] * 253})
     result = run_backtest(close, scores, BacktestConfig(top_n=1, rebalance_every=500, cost_bps=0))
-    # One purchase of the whole stake, over the calendar time the value series covers.
     years = (close.index[-1] - close.index[0]).days / 365.25
     assert result.annual_turnover_two_sided() == pytest.approx(1.0 / years)
 
@@ -250,7 +242,6 @@ def test_price_gap_in_a_held_name_shows_the_loss_when_the_price_returns() -> Non
     prices = [100.0, 100.0, 100.0, np.nan, 50.0, 50.0, 50.0, 50.0]
     config = BacktestConfig(top_n=1, rebalance_every=100, cost_bps=0)
     result = run_backtest(frame({"A": prices}), _held_from_day_zero(prices), config)
-    # Carried at 100 through the missing day, then marked to 50 the day the price is back.
     assert list(result.values) == pytest.approx([1.0, 1.0, 1.0, 1.0, 0.5, 0.5, 0.5, 0.5])
 
 
@@ -265,7 +256,6 @@ def test_price_missing_on_the_trade_date_still_books_the_later_move() -> None:
     prices = [100.0, np.nan, 50.0, 50.0, 50.0]
     config = BacktestConfig(top_n=1, rebalance_every=100, cost_bps=0)
     result = run_backtest(frame({"A": prices}), _held_from_day_zero(prices), config)
-    # No price on the trade date: the purchase is booked at the last valid price, 100.
     assert result.values.iloc[-1] == pytest.approx(0.5)
 
 
@@ -273,7 +263,6 @@ def test_gap_handling_does_not_read_the_price_after_the_gap_early() -> None:
     prices = [100.0, 100.0, np.nan, np.nan, 50.0]
     config = BacktestConfig(top_n=1, rebalance_every=100, cost_bps=0)
     result = run_backtest(frame({"A": prices}), _held_from_day_zero(prices), config)
-    # Nothing is known during the gap, so the value must stay put until the price is back.
     assert list(result.values.iloc[:-1]) == pytest.approx([1.0, 1.0, 1.0, 1.0])
 
 
@@ -281,7 +270,6 @@ def test_values_start_at_the_whole_stake_before_the_first_trade_costs() -> None:
     close = frame({"A": [10.0, 10.0, 10.0]})
     scores = frame({"A": [1.0] * 3})
     result = run_backtest(close, scores, BacktestConfig(top_n=1, rebalance_every=10, cost_bps=25))
-    # Day 0: the stake in cash. Day 1: the purchase, paying 25 bps of the stake.
     assert result.values.index[0] == close.index[0]
     assert result.first_trade_date == close.index[1]
     assert list(result.values) == pytest.approx([1.0, 0.9975, 0.9975])
@@ -293,7 +281,6 @@ def test_excess_return_includes_the_first_trade_costs() -> None:
     scores = frame({"A": [1.0] * 4})
     result = run_backtest(close, scores, BacktestConfig(top_n=1, rebalance_every=10, cost_bps=25))
     benchmark = benchmark_values(pd.Series(50.0, index=close.index), result.values)
-    # Flat stock, flat benchmark: the only difference is the cost of getting invested.
     assert benchmark.iloc[0] == result.values.iloc[0] == 1.0
     excess = excess_summary(result.values, benchmark)
     assert excess["excess_total_return"] == pytest.approx(-0.0025)
@@ -303,7 +290,6 @@ def test_turnover_headline_is_one_way_and_leaves_out_the_initial_build() -> None
     close = frame({"A": [10.0] * 5, "B": [10.0] * 5})
     scores = frame({"A": [1.0, 1.0, 0.0, 0.0, 0.0], "B": [0.0, 0.0, 1.0, 1.0, 1.0]})
     result = run_backtest(close, scores, BacktestConfig(top_n=1, rebalance_every=2, cost_bps=0))
-    # Buy A (the initial build), then one full switch from A to B.
     assert list(result.turnover) == pytest.approx([1.0, 2.0])
     years = (close.index[-1] - close.index[0]).days / 365.25
     assert result.annual_turnover_one_way() == pytest.approx(1.0 / years)

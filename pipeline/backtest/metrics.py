@@ -152,7 +152,6 @@ def regression_summary(
 
     active = portfolio_returns - benchmark_returns
     tracking_error = float(active.std(ddof=1)) * math.sqrt(periods_per_year)
-    # A gap that is constant to rounding error has no meaningful ratio.
     scale = max(float(portfolio_returns.abs().max()), float(benchmark_returns.abs().max()))
     if tracking_error <= 1e-12 * scale * math.sqrt(periods_per_year):
         information_ratio = math.nan

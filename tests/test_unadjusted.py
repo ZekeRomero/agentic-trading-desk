@@ -37,8 +37,6 @@ def test_unadjusted_close_must_be_positive() -> None:
 
 
 def test_screen_uses_unadjusted_prices_when_supplied() -> None:
-    # A 2-for-1 split later halves the adjusted history to 4, under the $5 floor,
-    # but the price a trader saw that day was 8.
     panel = to_panel(bars_with_unadjusted([4.0, 4.0], [8.0, 8.0]))
     close, volume = screen_inputs(panel)
     assert list(close["A"]) == [8.0, 8.0]
@@ -59,7 +57,6 @@ def test_screen_falls_back_to_adjusted_prices() -> None:
 
 def test_later_adjustment_cannot_change_past_eligibility_with_unadjusted_prices() -> None:
     before = to_panel(bars_with_unadjusted([8.0, 8.0, 8.0], [8.0, 8.0, 8.0]))
-    # A split on day 3 rescales the adjusted history; the unadjusted record is unchanged.
     after = to_panel(bars_with_unadjusted([4.0, 4.0, 4.0], [8.0, 8.0, 4.0]))
     first = eligible_mask(*screen_inputs(before), RULES)
     second = eligible_mask(*screen_inputs(after), RULES)

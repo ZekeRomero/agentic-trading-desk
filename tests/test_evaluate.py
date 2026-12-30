@@ -37,7 +37,6 @@ def test_forward_return_matches_hand_calculation() -> None:
 
 def test_forward_return_starts_after_the_lag() -> None:
     close = frame({"A": [100.0, 200.0, 220.0, 220.0]})
-    # With a one-day lag the jump from 100 to 200 is not earned: entry is at 200.
     assert forward_returns(close, horizon=1, lag=1)["A"].iloc[0] == pytest.approx(0.10)
 
 
@@ -58,7 +57,6 @@ def test_ic_depends_on_ranks_not_magnitudes() -> None:
     stretched = np.exp(factor)
     plain = information_coefficient(factor, forward).iloc[0]
     assert information_coefficient(stretched, forward).iloc[0] == pytest.approx(plain)
-    # Two adjacent swaps among six ranks: 1 - 6 * 4 / (6 * 35).
     assert plain == pytest.approx(1 - 24 / 210)
 
 
@@ -110,7 +108,6 @@ def test_top_quantile_turnover_counts_newcomers() -> None:
             "D": [1.0, 1.0, 2.0],
         }
     )
-    # Top half is {A, B}, then {A, B} again, then {B, C}: one of two names is new.
     assert list(top_quantile_turnover(factor, quantiles=2)) == [0.0, 0.5]
 
 
