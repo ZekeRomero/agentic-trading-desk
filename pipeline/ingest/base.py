@@ -15,12 +15,6 @@ import pandas as pd
 
 BAR_COLUMNS: tuple[str, ...] = ("date", "ticker", "close", "volume")
 
-# Optional columns, kept when a source supplies them:
-#   delist_return      return from the last close to the delisting proceeds,
-#                      given only on a stock's final bar; the delisting date is
-#                      that bar's date and the return is booked on the next row.
-#   unadjusted_close   the price as printed that day, for the universe screen;
-#   unadjusted_volume  shares as printed that day. These two come together.
 OPTIONAL_COLUMNS: tuple[str, ...] = ("delist_return", "unadjusted_close", "unadjusted_volume")
 UNADJUSTED_COLUMNS: tuple[str, str] = ("unadjusted_close", "unadjusted_volume")
 

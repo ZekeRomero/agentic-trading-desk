@@ -21,7 +21,6 @@ from tests.conftest import frame, shock_after
 def test_momentum_matches_hand_calculation() -> None:
     close = frame({"A": [10.0, 11.0, 12.0, 15.0, 18.0, 30.0]})
     momentum = momentum_12_1(close, lookback=4, skip=1)
-    # On the last day: close one day ago (18) over close four days ago (11).
     assert momentum["A"].iloc[-1] == pytest.approx(18.0 / 11.0 - 1.0)
     assert momentum["A"].iloc[:4].isna().all()
 
@@ -41,7 +40,6 @@ def test_momentum_rejects_skip_longer_than_lookback() -> None:
 
 def test_low_volatility_matches_hand_calculation() -> None:
     close = frame({"A": [100.0, 110.0, 99.0, 108.9]})
-    # Daily returns are +10%, -10%, +10%.
     expected = -np.std([0.10, -0.10, 0.10], ddof=1) * np.sqrt(252)
     volatility = low_volatility(close, window=3)
     assert volatility["A"].iloc[-1] == pytest.approx(expected)
@@ -142,7 +140,6 @@ def test_one_missing_bar_does_not_blank_low_volatility_for_months() -> None:
     gapped = close.copy()
     gapped.iloc[200] = np.nan
     volatility = low_volatility(gapped)["A"]
-    # 126 returns need 127 prices, so the first value is on row 126; none is lost after that.
     assert volatility.iloc[:126].isna().all()
     assert volatility.iloc[126:].notna().all()
 
@@ -152,7 +149,6 @@ def test_missing_bar_changes_low_volatility_only_while_it_is_inside_the_window()
     gapped = close.copy()
     gapped.iloc[200] = np.nan
     full, holed = low_volatility(close)["A"], low_volatility(gapped)["A"]
-    # The missing bar removes returns 200 and 201, which sit in the windows ending 200..326.
     pd.testing.assert_series_equal(full.iloc[:200], holed.iloc[:200])
     pd.testing.assert_series_equal(full.iloc[327:], holed.iloc[327:])
     expected = np.std(close["A"].pct_change().iloc[202:251], ddof=1)
@@ -164,7 +160,6 @@ def test_low_volatility_stays_missing_when_too_many_bars_are_missing() -> None:
     close = frame({"A": _wiggly(400)})
     close.iloc[200:230] = np.nan
     volatility = low_volatility(close)["A"]
-    # 30 missing bars leave fewer than 90% of a 126-day window until the hole has rolled out.
     assert volatility.iloc[215:300].isna().all()
     assert volatility.iloc[360:].notna().all()
 
@@ -173,7 +168,6 @@ def test_low_volatility_needs_a_full_window_of_history() -> None:
     prices = _wiggly(300)
     close = frame({"OLD": prices, "NEW": [np.nan] * 100 + prices[100:]})
     volatility = low_volatility(close)
-    # NEW first trades on row 100: no value until 126 returns later, however clean its data.
     assert volatility["NEW"].iloc[:226].isna().all()
     assert volatility["NEW"].iloc[226:].notna().all()
     assert low_volatility(frame({"A": _wiggly(120)}))["A"].isna().all()
@@ -189,6 +183,4 @@ def test_one_missing_bar_does_not_remove_a_stock_from_the_composite_for_months(
     whole = build_scores(stocks.close, eligible_mask(stocks.close, stocks.volume, rules))
     holed = build_scores(close, eligible_mask(close, volume, rules))
     lost = whole[COMPOSITE][ticker].notna() & holed[COMPOSITE][ticker].isna()
-    # The bar itself, the liquidity window behind it, and two momentum look-backs: weeks, not
-    # the half year a strict 126-day volatility window used to cost.
     assert 0 < lost.sum() <= rules.liquidity_window_days + 2

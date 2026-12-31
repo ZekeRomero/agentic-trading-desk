@@ -1,159 +1,154 @@
 # Trading Desk
 
-**What exists today:** a deterministic research pipeline for US stocks, in
-plain Python with no model calls. One command loads daily prices, applies a
-price and liquidity floor, scores stocks on two price factors, evaluates the
-factors, and runs a long-only backtest against a benchmark. It runs on
-synthetic or local-file prices and has never been run on real market data. A
-free-source (Stooq) price adapter exists but has never been run against the
-live service.
+[![ci](https://github.com/ZekeRomero/agentic-trading-desk/actions/workflows/ci.yml/badge.svg)](https://github.com/ZekeRomero/agentic-trading-desk/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**What it is being built towards:** a local, multi-agent research and trading
-desk on Claude Code. That desk is the design target, not a working system. No
-agent, no trading, no live data feed, no database, and no dashboard exist yet.
+An equity factor research pipeline in plain Python (pandas and numpy, no model
+calls). One command loads daily prices, applies a price and liquidity screen,
+builds point-in-time factors, evaluates them, and runs a delisting-aware,
+long-only backtest against a benchmark. The tests check that no step can see
+the future.
 
-> **Status: early build.** Built: the brokerage safety guard, the design
-> document, and the first slice of the research pipeline (price adapters, the
-> universe floor, two price factors, factor evaluation, and a long-only
-> backtest with benchmark statistics). Not built: everything under "Design
-> target" below, including the order gate, so no order can be placed.
+It is the research layer of a planned agent-run trading desk. The agents are
+not built yet; see [Status](#status).
 
-> **Not investment advice.** This is a personal engineering project. Published
-> research finds most LLM trading agents do not beat holding an index fund.
-> Run it only with money you can afford to lose entirely.
+## Try it
 
-## What runs today: the research pipeline
-
-`ingest → universe floor → factors → cross-sectional scores → factor evaluation → backtest → report`
-
-- **Ingest.** Daily bars (`date, ticker, close, volume`) from a CSV file, a
-  seeded synthetic generator, or a cached Stooq download, validated at the
-  boundary. Optional columns: `delist_return` on a stock's last bar, and
-  `unadjusted_close` with `unadjusted_volume` for the screen.
-- **Delistings.** Where supplied, a delisting return is booked the day after a
-  stock's last bar in both the backtest and the factor evaluation, and the
-  report reruns the backtest without the delisted names to show the
-  survivorship effect.
-- **Universe floor.** Minimum price and minimum median dollar volume, on
-  unadjusted prices when the source supplies them.
-- **Factors.** 12-1 momentum and low volatility, z-scored across the eligible
-  stocks on each date and averaged into a composite.
-- **Evaluation.** Rank information coefficient, mean forward return by
-  quantile, and turnover, on non-overlapping periods.
-- **Backtest.** A daily close-to-close simulation of an equal-weight, long-only
-  top-N portfolio with lagged trades and proportional costs, reported against a
-  benchmark: return, volatility, drawdown, turnover, beta, alpha, tracking
-  error, and information ratio.
-
-The tests include look-ahead checks. Scope, choices, and known limits are in
-`docs/research-pipeline-spec.md`; read the limits before trusting any number.
-
-## Design target: the agent desk (not built)
-
-None of the steps below runs today. They describe the intended design.
-
-1. **Scan (scripts).** Nightly jobs would pull prices, SEC filings, and news
-   for the whole US market and score every liquid stock with documented
-   factors.
-2. **Shortlist (scripts).** Screens would cut thousands of tickers to a few
-   dozen worth an agent's attention, plus anything already held.
-3. **Evidence (agents, in parallel).** A news researcher and a fundamental
-   analyst would each score the shortlist separately, with sourced facts.
-4. **Thesis and challenge.** The portfolio manager would draft a proposal; a
-   skeptic would try to break it.
-5. **Risk.** The risk manager would size the position from the account's
-   bankroll and the distance to the invalidation level, and could resize or
-   veto.
-6. **Execute.** One execution agent would place approved orders through a code
-   gate.
-7. **Grade.** Scripts would mark every past call to market and feed the results
-   back into each agent's lesson file.
-
-Every trade is meant to have a written analysis that can be opened from the
-dashboard. Design detail:
-`Local Agentic Trading Research Team — Plan & Implementation.md`.
-
-## Safety model
-
-The first two points are in force today; the rest are design rules for the desk.
-
-- Brokerage tools are default-deny: `.claude/hooks/robinhood_guard.py` blocks
-  every tool not on a read allowlist, and logs every call. This exists now.
-- No account numbers, balances, keys, or trade history are stored in this
-  repository. They live in gitignored local files.
-- By design, agents will be able to read brokerage data and place stock orders
-  that pass the order gate. The gate is not built, so every order tool is
-  blocked. Agents can never deposit, withdraw, or transfer money.
-- Only money placed in the broker's dedicated agent account can be traded.
-- A pause switch stops all new orders; a drawdown limit trips it automatically.
-  Neither is built yet.
-
-## Requirements
-
-For the research pipeline: Python 3.12 and [uv](https://docs.astral.sh/uv/).
-
-For the agent desk, once built:
-
-- macOS (a machine that stays on, e.g. a Mac mini, as the host)
-- [Claude Code](https://code.claude.com) with a paid plan
-- Free API keys: FRED, Alpaca, Finnhub
-- Optional: a Robinhood account with its agent connection, Tailscale for
-  viewing the dashboard from another machine
-
-## Setup
-
-What runs today:
+Needs [uv](https://docs.astral.sh/uv/). No API keys and no network after
+install.
 
 ```bash
-git clone <this repo> && cd <repo>
+git clone https://github.com/ZekeRomero/agentic-trading-desk && cd agentic-trading-desk
 uv sync
-uv run pytest
-uv run python -m pipeline run        # whole research loop on SYNTHETIC prices
-uv run python -m pipeline run --source csv --csv bars.csv --benchmark SPY
-# Stooq: NEVER RUN against the live service; tested only on made-up fixtures.
-# Read Stooq's terms first; an API key, if needed, goes in STOOQ_API_KEY.
-uv run python -m pipeline fetch --tickers AAPL MSFT SPY   # cache + data/prices/stooq_bars.csv
+uv run python -m pipeline run
 ```
 
-The run prints a report and writes `report.txt` and `report.json` to
-`data/reports/` (gitignored). A CSV needs the columns `date,ticker,close,volume`
-with split- and dividend-adjusted closes, and must include the benchmark ticker.
-
-Sample output, abridged, from `uv run python -m pipeline run` (default seed).
-**These prices are SYNTHETIC random numbers; the figures show the code runs
-and say nothing about any market or strategy.**
+This runs the whole loop in a couple of seconds on seeded synthetic prices: 200
+tickers from 2015 to 2019, 20 of which delist along the way. It prints the
+report and writes `report.txt` and `report.json` to `data/reports/`. Abridged
+output with the default seed:
 
 ```text
 !! SYNTHETIC DATA: prices were produced by a random-number generator. These results show that the code runs. They are not evidence that any strategy works.
-!! Not investment advice.
 ...
 Data: synthetic, 200 tickers, 2015-01-02 to 2019-10-31; benchmark SYNMKT
 Eligible after price and volume floor on last date: 63
+
+FACTOR EVALUATION (non-overlapping periods; the spread is a diagnostic, not a trade)
+  momentum_12_1 (21-day forward return, 1-day lag)
+    rank IC: mean=-0.001 t=-0.038 hit rate=59.57% periods=47
 ...
-  composite (21-day forward return, 1-day lag)
-    rank IC: mean=-0.008 t=-0.399 hit rate=44.68% periods=47
+BACKTEST (long-only top 10, rebalance every 21 days, trade 1 day(s) after the signal, 10.0 bps per dollar traded)
 ...
                              portfolio   benchmark
   Total return                 -16.69%     -19.49%
+  Max drawdown                 -38.50%     -39.39%
   Sharpe (rf = 0)               -0.217      -0.284
-...
+    Beta 0.839   Alpha (annualised) 0.24%   Tracking error 9.52%   Information ratio 0.100
+
 SURVIVORSHIP CHECK (20 delisted names)
   Total return with delisted names: -16.69%; survivors only: -11.44%
 ```
 
-Results on synthetic prices show that the code runs. They are not evidence that
-any strategy works. What the pipeline covers and leaves out is in
-`docs/research-pipeline-spec.md`.
+The prices are random numbers, so the figures show that the code runs and
+nothing about any market. The survivorship check is the point of the last
+block: dropping the names that delisted, as a price source holding only
+today's survivors would, makes the same strategy look better.
 
-Target, not yet runnable:
+## What it does
+
+`ingest → universe screen → factors → cross-sectional scores → factor evaluation → backtest → report`
+
+- **Ingest.** Daily bars (`date, ticker, close, volume`) from a CSV file or a
+  seeded synthetic generator, validated at the boundary. Optional columns:
+  `delist_return` on a stock's last bar, and `unadjusted_close` with
+  `unadjusted_volume` for the screen.
+- **Universe screen.** Minimum price and minimum median dollar volume, applied
+  before any factor is scored. It uses unadjusted prices when the source
+  supplies them, because adjusted closes rescale the past using later
+  corporate actions. The report warns when it had to fall back to adjusted
+  closes.
+- **Factors.** 12-1 momentum and low volatility. The value on date t uses
+  closes up to t only. Each is z-scored across the eligible stocks on each
+  date and averaged into a composite.
+- **Evaluation.** Rank information coefficient with its t-statistic, mean
+  forward return by quantile, and turnover, on non-overlapping periods.
+- **Backtest.** Daily close-to-close simulation of an equal-weight, long-only
+  top-N portfolio. Trades lag the signal and pay a proportional cost. Reported
+  against a benchmark: return, CAGR, volatility, drawdown, Sharpe, turnover,
+  beta, alpha, tracking error, and information ratio.
+- **Delistings.** A delisting return is booked the day after a stock's last
+  bar, in both the backtest and the factor evaluation, and the report reruns
+  the backtest without the delisted names to show the survivorship effect.
+
+Scope, design choices, and known limits are in
+[`docs/research-pipeline-spec.md`](docs/research-pipeline-spec.md). Read the
+limits before trusting any number.
+
+## Tests
 
 ```bash
-cp .env.example .env                 # add your own keys
-cp config/limits.example.yaml config/limits.yaml   # set your own risk limits
-uv run python -m pipeline.ingest     # fill the local database
-uv run streamlit run dashboard/app.py
+uv run pytest            # 207 tests, about 4 seconds, no network
+uv run ruff check && uv run ruff format --check
 ```
 
-Connecting a brokerage account, scheduling the daily cycle with launchd, and
-serving the dashboard over Tailscale will be covered in `docs/` as they are
-built.
+The look-ahead tests change the data after a cut-off date and rerun the
+pipeline; nothing before the cut-off may move. They cover the universe mask,
+each factor, the composite scores, and the backtest's weights and portfolio
+values, with and without delistings. A positive control feeds the evaluator a
+factor built from future returns and checks that it scores a perfect IC, so a
+broken evaluator cannot hide a leak.
+
+CI runs the tests, ruff, and a gitleaks scan of the full history on every push.
+
+## Your own prices
+
+```bash
+uv run python -m pipeline run --source csv --csv bars.csv --benchmark SPY
+```
+
+The CSV needs the columns `date,ticker,close,volume` with split- and
+dividend-adjusted closes, and must include the benchmark ticker. `uv run python
+-m pipeline run --help` lists the other options (top N, rebalance interval,
+costs, horizon, quantiles).
+
+There is also a Stooq adapter with an on-disk cache (`pipeline fetch`,
+`--source stooq`). It is tested only against made-up fixture files; it has
+never been run against the live Stooq service, and whether Stooq's closes are
+adjusted is unverified. Read Stooq's terms before using it. A yfinance adapter
+(`uv sync --extra yfinance`) is likewise untested against the live service.
+
+## Layout
+
+```
+pipeline/
+  ingest/      PriceSource interface; CSV, synthetic, Stooq, yfinance adapters
+  universe.py  price and dollar-volume screen
+  factors/     momentum, low volatility, cross-sectional scores, evaluation
+  backtest/    engine and performance metrics
+  delisting.py delisting returns
+  report.py    text and JSON report
+  cli.py       `python -m pipeline run` and `fetch`
+config/        universe.yaml (screen thresholds), brokerage read allowlist
+tests/         unit, look-ahead, and end-to-end report tests
+docs/          pipeline spec and the agent desk design
+```
+
+## Status
+
+Built: the research pipeline above, and a default-deny guard for brokerage
+tools (`.claude/hooks/robinhood_guard.py`), which blocks every tool not on a
+read allowlist and logs each call.
+
+Not built: the agents, the order gate, any trading, live data feeds, the
+database, and the dashboard. No result from real market data exists yet. The
+plan for the agent desk (nightly scans, a shortlist, research and skeptic
+agents, a risk manager, and an order gate written in code) is in
+[`docs/agent-desk-design.md`](docs/agent-desk-design.md). The house rules for
+Claude Code sessions in this repository are in `.claude/CLAUDE.md`.
+
+Not investment advice. This is a personal engineering project.
+
+## License
+
+MIT

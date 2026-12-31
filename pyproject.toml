@@ -12,7 +12,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Only needed for the yfinance price adapter, which is not exercised by the tests.
 yfinance = ["yfinance>=0.2.50"]
 
 [dependency-groups]
@@ -28,11 +27,8 @@ pythonpath = ["."]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-# The brokerage guard is owner-maintained; lint and format must never rewrite it.
 extend-exclude = [".claude"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "RET", "PD", "NPY"]
-# PD010: `pivot` is wanted because it raises on duplicate rows; `pivot_table` would average them.
-# PD011: flags `.values()` on plain dicts as if they were DataFrames.
 ignore = ["PD010", "PD011"]

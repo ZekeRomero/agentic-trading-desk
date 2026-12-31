@@ -20,9 +20,6 @@ def long_bars(rows: list[tuple[str, str, float, float, float]]) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=["date", "ticker", "close", "volume", "delist_return"])
 
 
-# Boundary validation
-
-
 def test_delist_return_is_kept_when_supplied() -> None:
     clean = validate_bars(
         long_bars(
@@ -68,9 +65,6 @@ def test_bars_without_the_column_give_a_panel_without_delistings() -> None:
     assert panel.delist_return is None
 
 
-# The price path after the last bar
-
-
 def test_proceeds_replace_the_missing_prices_after_the_last_bar() -> None:
     close = frame({"A": [10.0, 8.0, np.nan, np.nan], "B": [1.0, 1.0, 1.0, 1.0]})
     delist = frame({"A": [np.nan, -0.5, np.nan, np.nan], "B": [np.nan] * 4})
@@ -82,11 +76,7 @@ def test_proceeds_replace_the_missing_prices_after_the_last_bar() -> None:
 def test_exit_is_the_row_after_the_last_bar() -> None:
     close = frame({"A": [10.0, 8.0, np.nan], "B": [1.0, 1.0, 1.0]})
     delist = frame({"A": [np.nan, -0.5, np.nan], "B": [np.nan, np.nan, -0.1]})
-    # B delists on the last row of the data, so there is no row to book it on.
     assert delisting_exits(close, delist) == {"A": close.index[2]}
-
-
-# Backtest
 
 
 def test_held_delisted_name_books_its_delisting_return_then_sits_in_cash() -> None:
@@ -95,14 +85,12 @@ def test_held_delisted_name_books_its_delisting_return_then_sits_in_cash() -> No
     scores = frame({"A": [1.0] * 5})
     config = BacktestConfig(top_n=1, rebalance_every=10, cost_bps=0)
     result = run_backtest(close, scores, config, delist_return=delist)
-    # Bought at 10 on day 1, 8 on day 2 (-20%), delisting proceeds 4 on day 3 (-50%).
     assert list(result.values) == pytest.approx([1.0, 1.0, 0.8, 0.4, 0.4])
 
 
 def test_delisted_name_is_never_bought_after_it_exits() -> None:
     close = frame({"GONE": [10.0, 10.0, np.nan, np.nan, np.nan], "LIVE": [20.0] * 5})
     delist = frame({"GONE": [np.nan, -0.3, np.nan, np.nan, np.nan], "LIVE": [np.nan] * 5})
-    # Hand-made scores that (wrongly) still rank GONE first after it delisted.
     scores = frame(
         {"GONE": [np.nan, np.nan, 1.0, 1.0, 1.0], "LIVE": [np.nan, np.nan, 0.0, 0.0, 0.0]}
     )
@@ -136,16 +124,11 @@ def test_future_prices_cannot_change_past_values_with_delistings() -> None:
     pd.testing.assert_series_equal(before.values.loc[:up_to], after.values.loc[:up_to])
 
 
-# Forward returns used by factor evaluation
-
-
 def test_forward_return_through_a_delisting_uses_the_proceeds() -> None:
     close = frame({"A": [10.0, 10.0, 8.0, np.nan, np.nan]})
     delist = frame({"A": [np.nan, np.nan, -0.5, np.nan, np.nan]})
     forward = forward_returns(close, horizon=2, lag=1, delist_return=delist)
-    # Entry at day 1 (10), exit at day 3 = 8 x (1 - 0.5) = 4, so -60%.
     assert forward["A"].iloc[0] == pytest.approx(-0.6)
-    # Without the delisting return the period is silently dropped.
     assert np.isnan(forward_returns(close, horizon=2, lag=1)["A"].iloc[0])
 
 
@@ -154,9 +137,6 @@ def test_forward_return_cannot_enter_after_the_delisting() -> None:
     delist = frame({"A": [np.nan, -0.5, np.nan, np.nan, np.nan]})
     forward = forward_returns(close, horizon=1, lag=1, delist_return=delist)
     assert forward["A"].iloc[1:].isna().all()
-
-
-# Synthetic delistings and the survivorship bias they expose
 
 
 def test_synthetic_delistings_are_seeded_and_leave_other_prices_alone() -> None:

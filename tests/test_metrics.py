@@ -145,7 +145,6 @@ def test_portfolio_twice_the_benchmark_has_beta_two_and_no_alpha() -> None:
     stats = regression_summary(2.0 * benchmark, benchmark)
     assert stats["beta"] == pytest.approx(2.0)
     assert stats["alpha_annualised"] == pytest.approx(0.0, abs=1e-12)
-    # The active return is the benchmark's own return, so the two ratios follow from it.
     tracking_error = benchmark.std(ddof=1) * math.sqrt(252)
     assert stats["tracking_error"] == pytest.approx(tracking_error)
     assert stats["information_ratio"] == pytest.approx(benchmark.mean() * 252 / tracking_error)
@@ -156,14 +155,13 @@ def test_constant_outperformance_is_all_alpha_with_beta_one() -> None:
     stats = regression_summary(benchmark + 0.001, benchmark)
     assert stats["beta"] == pytest.approx(1.0)
     assert stats["alpha_annualised"] == pytest.approx(0.001 * 252)
-    # The gap never varies, so there is no tracking error and the ratio is undefined.
     assert stats["tracking_error"] == pytest.approx(0.0, abs=1e-12)
     assert math.isnan(stats["information_ratio"])
 
 
 def test_regression_with_known_slope_and_intercept() -> None:
     benchmark = pd.Series([-0.02, -0.01, 0.00, 0.01, 0.02])
-    noise = pd.Series([0.001, -0.002, 0.002, -0.002, 0.001])  # sums to 0, uncorrelated with x
+    noise = pd.Series([0.001, -0.002, 0.002, -0.002, 0.001])
     stats = regression_summary(0.0005 + 0.5 * benchmark + noise, benchmark, periods_per_year=100)
     assert stats["beta"] == pytest.approx(0.5)
     assert stats["alpha_annualised"] == pytest.approx(0.05)
